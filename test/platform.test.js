@@ -1285,6 +1285,256 @@ describe("polling", () => {
 	});
 });
 
+describe("failureThreshold", () => {
+	const polled = (extra = {}) =>
+		switchDevice({
+			forceRefreshDelay: 5,
+			characteristics: [{ characteristic: "On", get: { url: "http://h/status" } }],
+			...extra,
+		});
+	const on = (api) => serviceOf(registered(api)[0]).characteristics[0];
+	const poll = () => jest.advanceTimersByTimeAsync(5000);
+
+	test("reports the first failed poll by default", async () => {
+		jest.useFakeTimers();
+		responses["http://h/status"] = "1";
+		const { api } = launch({ devices: [polled()] });
+		await jest.advanceTimersByTimeAsync(0);
+
+		responses["http://h/status"] = { status: 503, body: "" };
+		await poll();
+		await expect(on(api).getHandler()).rejects.toMatchObject({ status: -70402 });
+	});
+
+	test("keeps the last value until enough polls in a row have failed", async () => {
+		jest.useFakeTimers();
+		responses["http://h/status"] = "1";
+		const { api, log } = launch({ devices: [polled({ failureThreshold: 3 })] });
+		await jest.advanceTimersByTimeAsync(0);
+		expect(await on(api).getHandler()).toBe("1");
+
+		responses["http://h/status"] = { status: 503, body: "" };
+		await poll();
+		expect(await on(api).getHandler()).toBe("1");
+		await poll();
+		expect(await on(api).getHandler()).toBe("1");
+		expect(log).toHaveBeenCalledWith(
+			"[Pump] Poller for %s errored, the last value is kept (failure %d of %d): %s",
+			"On",
+			1,
+			3,
+			"HTTP 503 Service Unavailable"
+		);
+
+		await poll();
+		await expect(on(api).getHandler()).rejects.toMatchObject({ status: -70402 });
+
+		// The next good poll ends the failure
+		responses["http://h/status"] = "0";
+		await poll();
+		expect(await on(api).getHandler()).toBe("0");
+	});
+
+	test("a good poll starts the count again", async () => {
+		jest.useFakeTimers();
+		responses["http://h/status"] = "1";
+		const { api } = launch({ devices: [polled({ failureThreshold: 2 })] });
+		await jest.advanceTimersByTimeAsync(0);
+
+		for (let round = 0; round < 3; round++) {
+			responses["http://h/status"] = { status: 503, body: "" };
+			await poll();
+			responses["http://h/status"] = "1";
+			await poll();
+		}
+		expect(await on(api).getHandler()).toBe("1");
+	});
+
+	test("fails at once when there is no value to keep", async () => {
+		jest.useFakeTimers();
+		responses["http://h/status"] = { status: 503, body: "" };
+		const { api, log } = launch({ devices: [polled({ failureThreshold: 3 })] });
+		await jest.advanceTimersByTimeAsync(0);
+
+		await expect(on(api).getHandler()).rejects.toMatchObject({ status: -70402 });
+		expect(log).toHaveBeenCalledWith("[Pump] Poller for %s errored: %s", "On", "HTTP 503 Service Unavailable");
+	});
+
+	test("is taken from the defaults", async () => {
+		jest.useFakeTimers();
+		responses["http://h/status"] = "1";
+		const { api, log } = launch({ defaults: { failureThreshold: 2 }, devices: [polled()] });
+		await jest.advanceTimersByTimeAsync(0);
+		responses["http://h/status"] = { status: 503, body: "" };
+		await poll();
+		expect(log.error).not.toHaveBeenCalled();
+		expect(await on(api).getHandler()).toBe("1");
+	});
+
+	test("the Status Fault of a service follows the threshold", async () => {
+		jest.useFakeTimers();
+		responses["http://h/humidity"] = "40";
+		const device = {
+			name: "Room",
+			service: "Switch",
+			forceRefreshDelay: 5,
+			statusFault: true,
+			failureThreshold: 2,
+			additionalServices: [
+				{
+					id: "air",
+					service: "HumiditySensor",
+					characteristics: [{ characteristic: "CurrentRelativeHumidity", get: { url: "http://h/humidity" } }],
+				},
+			],
+		};
+		const { api } = launch({ devices: [device] });
+		const fault = registered(api)[0]
+			.services.find((service) => service.subtype === "air")
+			.characteristics.find((characteristic) => characteristic.displayName === "Status Fault");
+		await jest.advanceTimersByTimeAsync(0);
+
+		responses["http://h/humidity"] = { status: 503, body: "" };
+		await poll();
+		expect(fault.value).toBe(0);
+		await poll();
+		expect(fault.value).toBe(1);
+	});
+
+	test.each([0, -1, 1.5, "many"])("refuses %p", (value) => {
+		const { api, log } = launch({ devices: [polled({ failureThreshold: value })] });
+		expect(registered(api)).toEqual([]);
+		expect(log.error).toHaveBeenCalledWith(expect.stringContaining("failureThreshold"));
+	});
+});
+
+describe("resetAfter", () => {
+	const momentary = (extra = {}, characteristic = {}) =>
+		switchDevice({
+			characteristics: [
+				{
+					characteristic: "On",
+					set: { url: "http://h/press" },
+					resetAfter: 1000,
+					...characteristic,
+				},
+			],
+			...extra,
+		});
+	const on = (api) => serviceOf(registered(api)[0]).characteristics[0];
+
+	test("puts the characteristic back after a set, without sending anything", async () => {
+		jest.useFakeTimers();
+		const { api } = launch({ devices: [momentary()] });
+		const characteristic = on(api);
+		await characteristic.setHandler(true);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+
+		await jest.advanceTimersByTimeAsync(999);
+		expect(characteristic.updateValue).not.toHaveBeenCalled();
+		await jest.advanceTimersByTimeAsync(1);
+		expect(characteristic.updateValue).toHaveBeenCalledWith(false);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
+	test("does nothing without resetAfter", async () => {
+		jest.useFakeTimers();
+		const { api } = launch({ devices: [momentary({}, { resetAfter: undefined })] });
+		await on(api).setHandler(true);
+		await jest.advanceTimersByTimeAsync(60000);
+		expect(on(api).updateValue).not.toHaveBeenCalled();
+	});
+
+	test("a new set starts the wait again", async () => {
+		jest.useFakeTimers();
+		const { api } = launch({ devices: [momentary()] });
+		const characteristic = on(api);
+		await characteristic.setHandler(true);
+		await jest.advanceTimersByTimeAsync(600);
+		await characteristic.setHandler(true);
+		await jest.advanceTimersByTimeAsync(600);
+		expect(characteristic.updateValue).not.toHaveBeenCalled();
+		await jest.advanceTimersByTimeAsync(400);
+		expect(characteristic.updateValue).toHaveBeenCalledTimes(1);
+	});
+
+	test("a failed set does not start it", async () => {
+		jest.useFakeTimers();
+		responses["http://h/press"] = { status: 500, body: "" };
+		const { api } = launch({ devices: [momentary()] });
+		await expect(on(api).setHandler(true)).rejects.toMatchObject({ status: -70402 });
+		await jest.advanceTimersByTimeAsync(5000);
+		expect(on(api).updateValue).not.toHaveBeenCalled();
+	});
+
+	test("starts when the delayed set has been sent", async () => {
+		jest.useFakeTimers();
+		const { api } = launch({ devices: [momentary({ setterDelay: 500 })] });
+		await on(api).setHandler(true);
+		await jest.advanceTimersByTimeAsync(1000);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(on(api).updateValue).not.toHaveBeenCalled();
+		await jest.advanceTimersByTimeAsync(500);
+		expect(on(api).updateValue).toHaveBeenCalledWith(false);
+	});
+
+	test("also works for a characteristic without a set action", async () => {
+		jest.useFakeTimers();
+		const { api } = launch({ devices: [momentary({}, { set: undefined })] });
+		await on(api).setHandler(true);
+		await jest.advanceTimersByTimeAsync(1000);
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(on(api).updateValue).toHaveBeenCalledWith(false);
+	});
+
+	test("the state seen by templates goes back as well", async () => {
+		jest.useFakeTimers();
+		const device = switchDevice({
+			characteristics: [{ characteristic: "On", set: { url: "http://h/press?was=${state.On}" }, resetAfter: 1000 }],
+		});
+		const { api } = launch({ devices: [device] });
+		await on(api).setHandler(true);
+		await jest.advanceTimersByTimeAsync(1000);
+		await on(api).setHandler(true);
+		expect(urlOf(1)).toBe("http://h/press?was=false");
+	});
+
+	test("resetValue is converted to the format of the characteristic", async () => {
+		jest.useFakeTimers();
+		const lamp = {
+			name: "Lamp",
+			service: "Lightbulb",
+			optionCharacteristic: ["Brightness"],
+			characteristics: [
+				{ characteristic: "On", resetAfter: 100, resetValue: "true" },
+				{ characteristic: "Brightness", resetAfter: 100, resetValue: 20 },
+			],
+		};
+		const { api } = launch({ devices: [lamp] });
+		const [power, brightness] = serviceOf(registered(api)[0], "light").characteristics;
+		await power.setHandler(false);
+		await brightness.setHandler(80);
+		await jest.advanceTimersByTimeAsync(100);
+		expect(power.updateValue).toHaveBeenCalledWith(true);
+		expect(brightness.updateValue).toHaveBeenCalledWith(20);
+	});
+
+	test("shutdown cancels a pending reset", async () => {
+		jest.useFakeTimers();
+		const { api } = launch({ devices: [momentary()] });
+		await on(api).setHandler(true);
+		api.emit("shutdown");
+		await jest.advanceTimersByTimeAsync(5000);
+		expect(on(api).updateValue).not.toHaveBeenCalled();
+	});
+
+	test.each([-1, "soon"])("refuses a resetAfter of %p", (value) => {
+		const { api, log } = launch({ devices: [momentary({}, { resetAfter: value })] });
+		expect(registered(api)).toEqual([]);
+		expect(log.error).toHaveBeenCalledWith(expect.stringContaining("resetAfter"));
+	});
+});
+
 describe("authentication", () => {
 	const get = async (config, device = {}) => {
 		const { api, log } = launch({ ...config, devices: [{ ...switchDevice(), ...device }] });

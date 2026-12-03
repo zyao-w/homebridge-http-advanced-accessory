@@ -178,6 +178,30 @@ describe("settings", () => {
 		expect(device.auth).toEqual({ username: "", password: "", bearerToken: "", immediately: true });
 	});
 
+	test("failureThreshold is at least 1, comes from the device or the defaults and is a whole number", () => {
+		expect(normalizeDevice(base).failureThreshold).toBe(1);
+		expect(normalizeDevice({ ...base, failureThreshold: 3 }, { failureThreshold: 2 }).failureThreshold).toBe(3);
+		expect(normalizeDevice(base, { failureThreshold: 2 }).failureThreshold).toBe(2);
+		expect(normalizeDevice({ ...base, failureThreshold: "4" }).failureThreshold).toBe(4);
+		expect(normalizeDevice({ ...base, failureThreshold: 0 }).failureThreshold).toBe(1);
+		expect(normalizeDevice({ ...base, failureThreshold: 2.9 }).failureThreshold).toBe(2);
+	});
+
+	test("resetAfter and resetValue are kept on the characteristic only when resetAfter is positive", () => {
+		const entry = (extra) => ({ characteristic: "On", ...extra });
+		const [reset, plain, zero] = normalizeDevice({
+			...base,
+			characteristics: [
+				entry({ resetAfter: 1500, resetValue: "0" }),
+				entry({ characteristic: "Brightness" }),
+				entry({ characteristic: "Hue", resetAfter: 0, resetValue: "5" }),
+			],
+		}).characteristics;
+		expect(reset.reset).toEqual({ after: 1500, value: "0" });
+		expect(plain).not.toHaveProperty("reset");
+		expect(zero).not.toHaveProperty("reset");
+	});
+
 	test("cacheTTL defaults to forceRefreshDelay and can be overridden", () => {
 		expect(normalizeDevice({ ...base, forceRefreshDelay: 5 }).http.cacheTTL).toBe(5);
 		expect(normalizeDevice({ ...base, forceRefreshDelay: 5, cacheTTL: 0 }).http.cacheTTL).toBe(0);

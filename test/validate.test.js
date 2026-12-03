@@ -344,6 +344,29 @@ describe("validateDevice", () => {
 		]);
 	});
 
+	test("failureThreshold is a whole number of at least 1", () => {
+		expect(valid({ name: "A", service: "Switch", failureThreshold: 3 })).toEqual([]);
+		expect(valid({ name: "A", service: "Switch", failureThreshold: 0 })).toEqual([
+			expect.stringMatching(/^failureThreshold must be >= 1/),
+		]);
+		expect(valid({ name: "A", service: "Switch", failureThreshold: 1.5 })).toEqual([
+			expect.stringMatching(/^failureThreshold must be integer/),
+		]);
+	});
+
+	test("resetAfter and resetValue are accepted on a characteristic, and resetAfter is not negative", () => {
+		const device = (extra) => ({
+			name: "A",
+			service: "Switch",
+			characteristics: [{ characteristic: "On", ...extra }],
+		});
+		expect(valid(device({ resetAfter: 1000, resetValue: "0" }))).toEqual([]);
+		expect(valid(device({ resetAfter: 1000, resetValue: false }))).toEqual([]);
+		expect(valid(device({ resetAfter: -5 }))).toEqual([
+			expect.stringMatching(/^characteristics\[0\]\.resetAfter must be >= 0/),
+		]);
+	});
+
 	test("allows only one level of fallback actions", () => {
 		const errors = valid({
 			name: "A",
