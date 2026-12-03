@@ -32,6 +32,8 @@ This is a modified fork of the original [homebridge-http-advanced-accessory](htt
 - Chains of mappers (regular expression, XPath, JSONPath, static table, number, scale, expression, script) that turn a response into a HomeKit value, and a fallback action when a response is inconclusive
 - URL and body templates that use the value being set and the current state of the other characteristics
 - Interval polling, so HomeKit notifications work even when the device is changed by something else
+- A device that sometimes misses a poll can keep showing its last value until several polls in a row have failed (`failureThreshold`)
+- A switch that only triggers something can go back to off by itself after a set (`resetAfter`)
 - Optional Status Fault, so the Home app shows an accessory as faulty while its reads fail
 - One shared request for characteristics that read the same URL, a short response cache, request timeouts, read retries and a cap on concurrent requests
 - Accessories keep their identity in HomeKit when the configuration is edited
@@ -162,6 +164,7 @@ The `platform` block belongs in the top-level `platforms` list of `config.json`.
 | `additionalServices`                    | More services on the same accessory, see [Additional services](#additional-services).                                                                                                                                                                                           |
 | `forceRefreshDelay`                     | Polling interval in seconds. Defaults to 0, which disables polling.                                                                                                                                                                                                             |
 | `setterDelay`                           | Milliseconds to wait before sending a _set_ request; if more arrive meanwhile, only the last one is sent. HomeKit gets its answer at once. Defaults to 0.                                                                                                                       |
+| `failureThreshold`                      | With polling, the number of failed polls in a row before HomeKit is told that the device does not respond (see [Actions](#actions)). Until then HomeKit gets the last value. Defaults to 1, which reports the first failure. |
 | `username`, `password`                  | HTTP Basic credentials, see [Authentication](#authentication).                                                                                                                                                                                                                  |
 | `bearerToken`                           | Bearer token, see [Authentication](#authentication).                                                                                                                                                                                                                            |
 | `headers`                               | Extra request headers, see [Custom headers](#custom-headers). Headers of `defaults` and of the device are combined.                                                                                                                                                             |
@@ -193,6 +196,25 @@ Read requests with the same method, URL, body and credentials that are in flight
 - `get` is the action that reads the value (see [Actions](#actions)). Without it the characteristic is not polled and answers with its last known value.
 - `set` is the action that writes the value. Without it a value set from HomeKit is accepted, but nothing is sent.
 - `props` overrides properties of the characteristic: `format`, `unit`, `minValue`, `maxValue`, `minStep`, `validValues`, `validValueRanges`, `perms` and `maxLen`.
+- `resetAfter` is for a switch that only triggers something, such as a garage door button or an infrared command. It is a number of milliseconds: this long after a value was set successfully, the characteristic goes back to `resetValue` in HomeKit. Nothing is sent to the device, so the device has to put itself back. Setting the value again starts the wait again, a failed set does not start it, and a polled characteristic is overwritten by the next poll. `0` or no `resetAfter` turns it off. It also works for a characteristic that has no `set` action.
+- `resetValue` is the value to go back to, for example `0` or `false`. It is converted to the format of the characteristic, and defaults to `0` (`false` for an on/off value). It is only used together with `resetAfter`.
+
+A button that is on for one second in the Home app and then shows as off again:
+
+```json
+{
+  "name": "Garage door button",
+  "service": "Switch",
+  "characteristics": [
+    {
+      "characteristic": "On",
+      "set": { "url": "http://remoteserver/garage/press", "httpMethod": "POST" },
+      "resetAfter": 1000,
+      "resetValue": "0"
+    }
+  ]
+}
+```
 
 ### Additional services
 
@@ -243,6 +265,8 @@ An action describes one HTTP request. The same settings are used for `get` and `
 When a request fails and there is no `resultOnError`, HomeKit shows the accessory as not responding and the reason is written to the Homebridge log. A request fails when the device cannot be reached, when it times out, or when it answers with a status outside 2xx (`HTTP 401 Unauthorized`, `HTTP 503 Service Unavailable`, ...); the body of such an answer is not mapped.
 
 With polling (`forceRefreshDelay`), the plugin remembers that the last poll of a characteristic failed (or ended in `inconclusive` without a fallback). The next time HomeKit reads the characteristic it gets the error, so the Home app shows "No Response"; the first successful poll clears it. HomeKit cannot be told about an error at the moment it happens, so the Home app may keep showing the last value until it reads again, for example when you open it or pull to refresh. Every failed poll is written to the Homebridge log, but a failure that keeps going is not repeated at every poll: the first failure is logged (`Poller for <characteristic> errored: ...`), then a reminder every five minutes (`still failing after 10m`), and the recovery once it works again (`recovered after 12m`).
+
+With `failureThreshold` above 1, the first failed polls are not reported: HomeKit keeps getting the last value, and the Status Fault and the status on the settings page stay as they were, until that many polls in a row have failed. One successful poll starts the count again. A characteristic that has never been read has no value to keep, so its first failure counts at once. The log says when a failure is held back (`the last value is kept (failure 1 of 3)`). It only applies to polling; a device without polling is read when HomeKit asks and answers with the error at once.
 
 ### Templates
 

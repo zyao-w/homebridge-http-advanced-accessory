@@ -145,6 +145,7 @@ Homebridge 啟動時會驗證設定；有錯誤的裝置會在日誌中指出設
 | `additionalServices`                    | 同一配件上的其他服務。                                                                     |
 | `forceRefreshDelay`                     | 輪詢間隔（秒），預設 0，表示不輪詢。                                                       |
 | `setterDelay`                           | 送出設定請求前的等待毫秒數，期間若有新請求只會送出最後一個。預設 0。                       |
+| `failureThreshold`                      | 有輪詢時，連續失敗幾次輪詢才告訴 HomeKit 裝置沒有回應；在那之前 HomeKit 得到的是最後的值。預設 1，也就是第一次失敗就回報。 |
 | `username`、`password`                  | HTTP Basic 帳號密碼。                                                                      |
 | `bearerToken`                           | Bearer Token，可寫成 `env:變數名稱` 或 `file:/路徑/檔案`。                                 |
 | `headers`                               | 額外的請求標頭。                                                                           |
@@ -173,6 +174,8 @@ Homebridge 啟動時會驗證設定；有錯誤的裝置會在日誌中指出設
 - `get`：讀取數值的動作；沒有時，特性不會輪詢，只回傳最後已知的值。
 - `set`：寫入數值的動作；沒有時，HomeKit 設定的值會被接受，但不會送出任何請求。
 - `props`：覆寫特性屬性，例如 `minValue`、`maxValue`、`minStep`、`validValues`。
+- `resetAfter`：給只負責觸發動作的開關使用，例如車庫門按鈕或紅外線指令。單位是毫秒：成功設定數值後等這麼久，HomeKit 中的特性會回到 `resetValue`。不會對裝置送出任何請求，所以要由裝置自己復位。再次設定會重新計時，設定失敗則不會開始計時，有輪詢的特性會被下一次輪詢覆蓋。`0` 或不設定表示關閉；沒有 `set` 動作的特性也可以使用。
+- `resetValue`：要回到的值，例如 `0` 或 `false`，會依特性的格式轉換，預設 `0`（開關類為 `false`）。只與 `resetAfter` 一起使用。
 
 ### 動作（action）
 
@@ -195,6 +198,7 @@ Mapper 串接會把回應逐步轉換成 HomeKit 需要的單一數值，前一�
 
 - 在裝置中設定 `"debug": true`，即可在日誌中看到每個請求與對應過程。
 - 讀取失敗時，Home App 會顯示「無回應」，原因會寫入 Homebridge 日誌。
+- 裝置偶爾漏回應就讓 Home App 閃一下「無回應」時，可設定 `failureThreshold`（例如 3），連續失敗到這個次數才回報，之前 HomeKit 仍得到最後的值。只適用於有輪詢的特性，且從未讀到過值的特性第一次失敗就會回報。
 - 更多支援的服務、設定範例（Bticino、Daikin、Yamaha Musiccast 等）與完整選項，請見 [README.md](README.md)。
 
 ## 授權

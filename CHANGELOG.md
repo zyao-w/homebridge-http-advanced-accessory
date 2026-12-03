@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.6.0 - Unreleased
+
+### Added
+
+- `failureThreshold`: with polling, the number of failed polls in a row before HomeKit is told that the device does not respond. Until then HomeKit keeps getting the last value, the Status Fault of the service is not set and the settings page does not show the read as failing, so a device that now and then misses a poll no longer makes the Home app flash "No Response". A successful poll starts the count again. A characteristic that has never been read has no value to keep, so its first failure counts at once. The log names a failure that is held back (`the last value is kept (failure 1 of 3)`). It can be set in `defaults` or per device, must be a whole number of at least 1, and defaults to 1, which is the behavior of 2.5.0. It does not apply to a device without polling.
+- `resetAfter` and `resetValue` on a characteristic, for a switch that only triggers something (a garage door button, an infrared command): this many milliseconds after a value was set successfully, the characteristic goes back to `resetValue` in HomeKit, which defaults to `0` (`false` for an on/off value) and is converted to the format of the characteristic. Nothing is sent to the device. A new set starts the wait again, a failed set does not start it, shutdown cancels it, and the state seen by templates goes back as well. The form of the Homebridge UI and the editor of the settings page offer both settings.
+
 ## 2.5.0 - 2026-12-01
 
 ### Added
