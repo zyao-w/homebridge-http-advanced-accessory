@@ -76,6 +76,13 @@
             "placeholder": "0",
             "description": "Wait before sending a set request; only the last value is sent."
           },
+          "failureThreshold": {
+            "title": "Failed polls before an error",
+            "type": "integer",
+            "minimum": 1,
+            "placeholder": "1",
+            "description": "With polling, the number of failed polls in a row before HomeKit is told that the device does not respond. Until then HomeKit gets the last value. 1 reports the first failure."
+          },
           "bearerToken": {
             "title": "Bearer token",
             "type": "string",
@@ -1673,6 +1680,19 @@
                       "expandable": true,
                       "expanded": false
                     }
+                  },
+                  "resetAfter": {
+                    "title": "Reset after (ms)",
+                    "type": "integer",
+                    "minimum": 0,
+                    "placeholder": "0",
+                    "description": "For a switch that only triggers something: this long after a value was set, the characteristic goes back to the reset value in HomeKit. Nothing is sent to the device. 0 turns it off."
+                  },
+                  "resetValue": {
+                    "title": "Reset value",
+                    "type": "string",
+                    "placeholder": "0",
+                    "description": "The value to go back to, for example 0 or false. Defaults to 0 (false for an on/off value)."
                   },
                   "props": {
                     "type": "object",
@@ -3492,6 +3512,19 @@
                             "expanded": false
                           }
                         },
+                        "resetAfter": {
+                          "title": "Reset after (ms)",
+                          "type": "integer",
+                          "minimum": 0,
+                          "placeholder": "0",
+                          "description": "For a switch that only triggers something: this long after a value was set, the characteristic goes back to the reset value in HomeKit. Nothing is sent to the device. 0 turns it off."
+                        },
+                        "resetValue": {
+                          "title": "Reset value",
+                          "type": "string",
+                          "placeholder": "0",
+                          "description": "The value to go back to, for example 0 or false. Defaults to 0 (false for an on/off value)."
+                        },
                         "props": {
                           "type": "object",
                           "properties": {
@@ -3859,6 +3892,13 @@
               "minimum": 0,
               "placeholder": "0",
               "description": "Wait before sending a set request; only the last value is sent."
+            },
+            "failureThreshold": {
+              "title": "Failed polls before an error",
+              "type": "integer",
+              "minimum": 1,
+              "placeholder": "1",
+              "description": "With polling, the number of failed polls in a row before HomeKit is told that the device does not respond. Until then HomeKit gets the last value. 1 reports the first failure."
             },
             "bearerToken": {
               "title": "Bearer token",

@@ -20,6 +20,7 @@ const SETTING_KEYS = [
 	"maxConcurrent",
 	"allowUnsafeEval",
 	"statusFault",
+	"failureThreshold",
 ];
 
 const DEFAULT_INFORMATION = {
@@ -116,6 +117,12 @@ function createCharacteristic(entry, context, label) {
 	const name = entry.characteristic;
 	const where = `${label} ${name}`;
 	const characteristic = { name, props: entry.props || {} };
+
+	// A value that goes back by itself after it was set, for switches that only trigger something
+	const resetAfter = Number(entry.resetAfter);
+	if (resetAfter > 0) {
+		characteristic.reset = { after: resetAfter, value: entry.resetValue };
+	}
 
 	if (entry.get) characteristic.get = createAction(entry.get, context, `${where} get`);
 	if (entry.set) {
@@ -234,6 +241,8 @@ function normalizeDevice(device, defaults = {}, options = {}) {
 		},
 		forceRefreshDelay,
 		setterDelay: settings.setterDelay || 0,
+		// How many polls in a row must fail before HomeKit is told; 1 is the first failure
+		failureThreshold: Math.max(1, Math.floor(Number(settings.failureThreshold)) || 1),
 		debug: settings.debug,
 		statusFault: settings.statusFault === true,
 		auth: {

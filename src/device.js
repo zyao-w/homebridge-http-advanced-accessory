@@ -46,6 +46,10 @@ class DeviceController {
 		this.pollFailures = new Set();
 		// When each failing poll started and when it was last logged
 		this.outages = new Map();
+		// How many polls in a row have failed for each characteristic, while HomeKit still gets the last value
+		this.failureCounts = new Map();
+		// Characteristics that go back to a value after they were set (`resetAfter`)
+		this.resetTimers = new Map();
 		this.unsubscribers = [];
 	}
 
@@ -235,6 +239,7 @@ class DeviceController {
 
 		slot.state[slot.name] = value;
 		this.pollFailures.delete(slot.key);
+		this.failureCounts.delete(slot.key);
 		this.status.ok(slot.key, value);
 		characteristic.updateValue(value);
 		this._updateFault(slot.bucket);
@@ -281,15 +286,35 @@ class DeviceController {
 			this._publish(slot, characteristic, value);
 		};
 		const failed = (error) => {
-			this.pollFailures.add(key);
-			this.status.fail(key, error && error.message);
-			this._updateFault(slot.bucket);
 			const message = error && error.message;
+			const count = (this.failureCounts.get(key) || 0) + 1;
+			this.failureCounts.set(key, count);
+
+			// A device that has answered before keeps its last value until enough polls in a row have failed.
+			// Without a value there is nothing to keep, so the first failure counts at once.
+			const { failureThreshold } = this.device;
+			const holding = count < failureThreshold && slot.state[slot.name] !== undefined;
+			if (!holding) {
+				this.pollFailures.add(key);
+				this.status.fail(key, message);
+				this._updateFault(slot.bucket);
+			}
+
 			const now = Date.now();
 			const outage = this.outages.get(key);
 			if (!outage) {
 				this.outages.set(key, { since: now, lastLogged: now });
-				this.log("Poller for %s errored: %s", key, message);
+				if (holding) {
+					this.log(
+						"Poller for %s errored, the last value is kept (failure %d of %d): %s",
+						key,
+						count,
+						failureThreshold,
+						message
+					);
+				} else {
+					this.log("Poller for %s errored: %s", key, message);
+				}
 			} else if (now - outage.lastLogged >= OUTAGE_REMINDER_MS) {
 				outage.lastLogged = now;
 				this.log("Poller for %s is still failing after %s: %s", key, formatDuration(now - outage.since), message);
@@ -317,6 +342,7 @@ class DeviceController {
 
 	async _set(slot, entry, characteristic, value) {
 		if (!entry || !entry.set) {
+			this._scheduleReset(slot, entry, characteristic);
 			return;
 		}
 
@@ -324,6 +350,7 @@ class DeviceController {
 		if (this.device.setterDelay === 0) {
 			this.debugLog("updating " + name + " with value " + value);
 			await this._dispatchSet(slot, entry.set, value);
+			this._scheduleReset(slot, entry, characteristic);
 			return;
 		}
 
@@ -337,9 +364,40 @@ class DeviceController {
 			characteristic,
 			setTimeout(() => {
 				this.setTimers.delete(characteristic);
-				this._dispatchSet(slot, entry.set, value).catch(() => {});
+				this._dispatchSet(slot, entry.set, value).then(
+					() => this._scheduleReset(slot, entry, characteristic),
+					() => {}
+				);
 			}, this.device.setterDelay)
 		);
+	}
+
+	/** After a value was set, puts a characteristic with `resetAfter` back to its reset value; a new set starts over. */
+	_scheduleReset(slot, entry, characteristic) {
+		if (!entry || !entry.reset) return;
+
+		clearTimeout(this.resetTimers.get(characteristic));
+		this.resetTimers.set(
+			characteristic,
+			setTimeout(() => {
+				this.resetTimers.delete(characteristic);
+				const value = this._resetValue(characteristic, entry.reset.value);
+				this.debugLog(slot.key + " goes back to " + value);
+				// Only HomeKit and the state change; the device is not asked to do anything
+				slot.state[slot.name] = value;
+				characteristic.updateValue(value);
+			}, entry.reset.after)
+		);
+	}
+
+	/** The reset value in the format of the characteristic. Without one it is 0, or false for an on/off value. */
+	_resetValue(characteristic, raw) {
+		const { format } = characteristic.props;
+		const text = raw === undefined || raw === null ? "" : String(raw).trim();
+		if (format === "bool") return !["", "0", "false", "off", "no"].includes(text.toLowerCase());
+		if (format === "string") return raw === undefined || raw === null ? "0" : text;
+		const number = INTEGER_FORMATS.includes(format) ? parseInt(text) : parseFloat(text);
+		return Number.isNaN(number) ? 0 : number;
 	}
 
 	async _dispatchSet(slot, action, value) {
@@ -363,12 +421,14 @@ class DeviceController {
 		slot.state[slot.name] = value;
 	}
 
-	/** Stops polling and cancels delayed set requests. */
+	/** Stops polling and cancels delayed set requests and pending resets. */
 	stop() {
 		for (const unsubscribe of this.unsubscribers) unsubscribe();
 		this.unsubscribers = [];
 		for (const timer of this.setTimers.values()) clearTimeout(timer);
 		this.setTimers.clear();
+		for (const timer of this.resetTimers.values()) clearTimeout(timer);
+		this.resetTimers.clear();
 	}
 }
 

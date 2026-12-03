@@ -98,6 +98,12 @@ function settings() {
 			placeholder: "0",
 			description: "Wait before sending a set request; only the last value is sent.",
 		}),
+		failureThreshold: integer("Failed polls before an error", {
+			minimum: 1,
+			placeholder: "1",
+			description:
+				"With polling, the number of failed polls in a row before HomeKit is told that the device does not respond. Until then HomeKit gets the last value. 1 reports the first failure.",
+		}),
 		bearerToken: secret("Bearer token", { description: TOKEN_HELP }),
 		username: text("Username (Basic auth)"),
 		password: secret("Password (Basic auth)"),
@@ -288,6 +294,15 @@ function characteristic(scope, names) {
 		),
 		get: { ...action(scope, "get", true), title: "Get action" },
 		set: { ...action(scope, "set", true), title: "Set action", ...collapsed },
+		resetAfter: integer("Reset after (ms)", {
+			placeholder: "0",
+			description:
+				"For a switch that only triggers something: this long after a value was set, the characteristic goes back to the reset value in HomeKit. Nothing is sent to the device. 0 turns it off.",
+		}),
+		resetValue: text("Reset value", {
+			placeholder: "0",
+			description: "The value to go back to, for example 0 or false. Defaults to 0 (false for an on/off value).",
+		}),
 		props: { ...props(), title: "Characteristic properties", ...collapsed },
 	});
 }
