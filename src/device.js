@@ -8,6 +8,18 @@ const { NO_STATUS } = require("./status.js");
 
 const INTEGER_FORMATS = ["int", "uint16", "uint8", "uint32", "uint64"];
 
+// The range of each number format of HAP; a characteristic can narrow it with minValue and maxValue
+const FORMAT_RANGE = {
+	int: [-2147483648, 2147483647],
+	uint8: [0, 255],
+	uint16: [0, 65535],
+	uint32: [0, 4294967295],
+	uint64: [0, 2 ** 64 - 1],
+};
+
+// Values that were set are written to the accessory cache after this delay, so a burst of sets is saved once
+const SAVE_DELAY_MS = 2000;
+
 // A failing poll is logged once, then reminded about at this interval until it recovers
 const OUTAGE_REMINDER_MS = 5 * 60 * 1000;
 
@@ -49,6 +61,9 @@ class DeviceController {
 		// When each failing poll started and when it was last logged
 		this.outages = new Map();
 		this.unsubscribers = [];
+		// Keys of the characteristics whose last set value is kept in `accessory.context`
+		this.rememberKeys = new Set();
+		this.saveTimer = null;
 	}
 
 	debugLog(...args) {
@@ -94,31 +109,53 @@ class DeviceController {
 			.setCharacteristic(Characteristic.Model, device.information.model)
 			.setCharacteristic(Characteristic.SerialNumber, device.information.serialNumber);
 
-		// A cached accessory is rebuilt so that its services always match the current configuration
-		for (const existing of [...accessory.services]) {
-			if (existing.UUID !== Service.AccessoryInformation.UUID) {
-				accessory.removeService(existing);
-			}
+		// A cached accessory is rebuilt so that its services always match the current configuration. When the build
+		// fails halfway, the services it had are put back, so a mistake in one characteristic does not empty the accessory.
+		const previous = accessory.services.filter((existing) => existing.UUID !== Service.AccessoryInformation.UUID);
+		for (const existing of previous) {
+			accessory.removeService(existing);
 		}
 
-		this._bindService(accessory.addService(ServiceType, device.name), {
-			displayName: device.name,
-			serviceType: device.service,
-			characteristics: device.characteristics,
-			optionCharacteristic: device.optionCharacteristic,
-			state: device.state,
-		});
-		// The subtype keeps the identity of a service when the others around it change
-		device.additionalServices.forEach((extra, index) => {
-			this._bindService(accessory.addService(extraTypes[index], extra.name, extra.id), {
-				id: extra.id,
-				displayName: extra.name,
-				serviceType: extra.service,
-				characteristics: extra.characteristics,
-				optionCharacteristic: extra.optionCharacteristic,
-				state: extra.state,
+		try {
+			this._bindService(accessory.addService(ServiceType, device.name), {
+				displayName: device.name,
+				serviceType: device.service,
+				characteristics: device.characteristics,
+				optionCharacteristic: device.optionCharacteristic,
+				state: device.state,
 			});
-		});
+			// The subtype keeps the identity of a service when the others around it change
+			device.additionalServices.forEach((extra, index) => {
+				this._bindService(accessory.addService(extraTypes[index], extra.name, extra.id), {
+					id: extra.id,
+					displayName: extra.name,
+					serviceType: extra.service,
+					characteristics: extra.characteristics,
+					optionCharacteristic: extra.optionCharacteristic,
+					state: extra.state,
+				});
+			});
+		} catch (error) {
+			this._restoreServices(previous);
+			throw new Error(`Device "${device.name}" could not be set up: ${error.message}`);
+		}
+		this._forgetOldValues();
+	}
+
+	/** Puts the services back that a failed build had removed, and takes away what it had added. */
+	_restoreServices(previous) {
+		const { Service } = this.api.hap;
+		const { accessory } = this;
+		for (const added of [...accessory.services]) {
+			if (added.UUID !== Service.AccessoryInformation.UUID && !previous.includes(added)) {
+				accessory.removeService(added);
+			}
+		}
+		for (const service of previous) {
+			if (!accessory.services.includes(service)) {
+				accessory.addService(service);
+			}
+		}
 	}
 
 	/**
@@ -191,6 +228,12 @@ class DeviceController {
 			return;
 		}
 
+		// Nothing reads the value of this characteristic, so the last value that was set is all there is to know
+		if (entry && entry.set && !entry.get) {
+			this.rememberKeys.add(slot.key);
+			this._restoreValue(slot, characteristic);
+		}
+
 		characteristic.onGet(() => this._get(slot, entry, characteristic));
 		characteristic.onSet((value) => this._set(slot, entry, characteristic, value));
 
@@ -255,7 +298,102 @@ class DeviceController {
 		if (Number.isNaN(number)) {
 			throw new Error("The answer is not a number, so it was not used");
 		}
+		// HAP-NodeJS would move a number outside the range to the nearest end, so -1 for "unknown" would become 0
+		const [formatMin, formatMax] = FORMAT_RANGE[format] || [];
+		const { minValue, maxValue } = characteristic.props;
+		const lower = Number.isFinite(minValue) ? minValue : formatMin;
+		const upper = Number.isFinite(maxValue) ? maxValue : formatMax;
+		if ((lower !== undefined && number < lower) || (upper !== undefined && number > upper)) {
+			throw new Error(
+				`The answer is outside the range of the characteristic (${lower ?? "no minimum"} to ${upper ?? "no maximum"}), so it was not used. Widen it with "props" ("minValue", "maxValue") if the value is right`
+			);
+		}
 		return number;
+	}
+
+	/**
+	 * A state has a few fixed values: on/off, a lock, an alarm. HomeKit starts such a characteristic on its first
+	 * value ("off", "unlocked", "disarmed"), which is made up when nothing has told what the device does. A
+	 * continuous value such as a brightness is not treated like this.
+	 */
+	_isState(characteristic) {
+		const { format, validValues, minValue, maxValue } = characteristic.props;
+		if (format === "bool") return true;
+		if (Array.isArray(validValues) && validValues.length > 0) return true;
+		return (
+			INTEGER_FORMATS.includes(format) &&
+			Number.isFinite(minValue) &&
+			Number.isFinite(maxValue) &&
+			maxValue - minValue <= 9
+		);
+	}
+
+	/** True for a state that is only set, and has not been set (or restored) since the start. */
+	_isUnknownState(slot, entry, characteristic) {
+		return (
+			Boolean(entry && entry.set) &&
+			slot.state[slot.name] === undefined &&
+			// Answered optimistically, the request is on its way
+			!this.pendingSets.has(characteristic) &&
+			this._isState(characteristic)
+		);
+	}
+
+	/** Puts the value that was last set before the start back, from the accessory cache of Homebridge. */
+	_restoreValue(slot, characteristic) {
+		const saved = this.accessory.context && this.accessory.context.lastValues;
+		if (!saved || !Object.prototype.hasOwnProperty.call(saved, slot.key)) {
+			return;
+		}
+		const value = saved[slot.key];
+		try {
+			characteristic.updateValue(value);
+		} catch (error) {
+			return;
+		}
+		// A value that the characteristic no longer accepts (the configuration changed) is not taken as known
+		if (characteristic.value !== value) {
+			return;
+		}
+		slot.state[slot.name] = value;
+		this.debugLog("restored the last set value of %s: %s", slot.key, value);
+	}
+
+	/** Remembers a value that was set, in the accessory cache, for the next start. */
+	_remember(slot, value) {
+		if (!this.rememberKeys.has(slot.key) || !this.accessory.context) {
+			return;
+		}
+		const saved = (this.accessory.context.lastValues = this.accessory.context.lastValues || {});
+		if (saved[slot.key] === value) {
+			return;
+		}
+		saved[slot.key] = value;
+		if (!this.saveTimer) {
+			this.saveTimer = setTimeout(() => this._save(), SAVE_DELAY_MS);
+			if (this.saveTimer.unref) this.saveTimer.unref();
+		}
+	}
+
+	_save() {
+		clearTimeout(this.saveTimer);
+		this.saveTimer = null;
+		try {
+			this.api.updatePlatformAccessories([this.accessory]);
+		} catch (error) {
+			this.log("Could not save the last set values: %s", error.message);
+		}
+	}
+
+	/** Drops the saved values of characteristics that are not set-only any more. A disabled device keeps all of them. */
+	_forgetOldValues() {
+		const saved = this.accessory.context && this.accessory.context.lastValues;
+		if (!saved || !this.device.enabled) {
+			return;
+		}
+		for (const key of Object.keys(saved)) {
+			if (!this.rememberKeys.has(key)) delete saved[key];
+		}
 	}
 
 	_publish(slot, characteristic, value) {
@@ -271,7 +409,12 @@ class DeviceController {
 
 	async _get(slot, entry, characteristic) {
 		if (!entry || !entry.get) {
-			return slot.name === "Name" ? slot.displayName : characteristic.value;
+			if (slot.name === "Name") return slot.displayName;
+			// The start value of HomeKit ("off", "unlocked", ...) would be a made-up state
+			if (this._isUnknownState(slot, entry, characteristic)) {
+				throw this._communicationError();
+			}
+			return characteristic.value;
 		}
 
 		// Polled characteristics answer from the last polled value
@@ -365,7 +508,8 @@ class DeviceController {
 		}
 		// The value to go back to when the request fails: the one that was last confirmed, or read, before this set
 		const pending = this.pendingSets.get(characteristic) || {
-			previous: slot.state[slot.name] ?? characteristic.value,
+			// The start value of a state is made up, so it is not one to go back to
+			previous: slot.state[slot.name] ?? (this._isState(characteristic) ? undefined : characteristic.value),
 			count: 0,
 		};
 		pending.count += 1;
@@ -395,9 +539,15 @@ class DeviceController {
 		this.pendingSets.delete(characteristic);
 		// A set that worked or a read in the meantime is newer than the value from before the first set
 		const known = slot.state[slot.name] ?? pending.previous;
-		if (failed && known !== undefined && known !== null) {
+		if (!failed) {
+			return;
+		}
+		if (known !== undefined && known !== null) {
 			this.debugLog("restoring the last known value %s after the failed set", known);
 			characteristic.updateValue(known);
+		} else if (this._isState(characteristic)) {
+			// Nothing is known about the state, so the Home app shows "No Response" and not a state that was made up
+			characteristic.updateValue(this._communicationError());
 		}
 	}
 
@@ -420,6 +570,7 @@ class DeviceController {
 		}
 
 		slot.state[slot.name] = value;
+		this._remember(slot, value);
 	}
 
 	/** Stops polling and cancels delayed set requests. */
@@ -429,6 +580,7 @@ class DeviceController {
 		for (const timer of this.setTimers.values()) clearTimeout(timer);
 		this.setTimers.clear();
 		this.pendingSets.clear();
+		if (this.saveTimer) this._save();
 	}
 }
 

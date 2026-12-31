@@ -104,11 +104,17 @@ class FakeAccessory {
 		this.displayName = displayName;
 		this.UUID = UUID;
 		this.services = [];
+		this.context = {};
 	}
 	getService(Type) {
 		return this.services.find((service) => service instanceof Type);
 	}
 	addService(Type, name, subtype) {
+		// A service that was removed before can be added again, as in HAP-NodeJS
+		if (typeof Type === "object") {
+			this.services.push(Type);
+			return Type;
+		}
 		const service = new Type(name);
 		service.subtype = subtype;
 		this.services.push(service);
@@ -1736,16 +1742,41 @@ describe("a delayed set that fails", () => {
 		expect(log).toHaveBeenCalledWith("[Heater] SetState function failed: %s", "EHOSTUNREACH");
 	});
 
-	test("goes back to the value from before the first set when nothing was confirmed", async () => {
+	test("shows No Response for a state when nothing was confirmed, and not the start value", async () => {
 		jest.useFakeTimers();
 		responses["http://h/set?v=true"] = { status: 500, body: "" };
 		const { api } = launch({ devices: [heater()] });
 		const characteristic = on(api);
-		characteristic.value = false;
 		await characteristic.setHandler(true);
 		characteristic.value = true;
 		await jest.advanceTimersByTimeAsync(1000);
-		expect(characteristic.updateValue).toHaveBeenLastCalledWith(false);
+		expect(characteristic.updateValue).toHaveBeenCalledTimes(1);
+		expect(characteristic.updateValue.mock.calls[0][0]).toMatchObject({ status: -70402 });
+		await expect(characteristic.getHandler()).rejects.toMatchObject({ status: -70402 });
+	});
+
+	test("goes back to the value from before the first set for a value that is not a state", async () => {
+		jest.useFakeTimers();
+		responses["http://h/set?v=60"] = { status: 500, body: "" };
+		const { api } = launch({
+			devices: [
+				{
+					name: "Lamp",
+					service: "Lightbulb",
+					setterDelay: 1000,
+					optionCharacteristic: ["Brightness"],
+					characteristics: [{ characteristic: "Brightness", set: { url: "http://h/set?v={value}" } }],
+				},
+			],
+		});
+		const brightness = serviceOf(registered(api)[0], "light").characteristics.find(
+			(c) => c.displayName === "Brightness"
+		);
+		brightness.value = 20;
+		await brightness.setHandler(60);
+		brightness.value = 60;
+		await jest.advanceTimersByTimeAsync(1000);
+		expect(brightness.updateValue).toHaveBeenLastCalledWith(20);
 	});
 
 	test("does not touch the value when a newer set is waiting", async () => {
@@ -1839,5 +1870,313 @@ describe("an answer that is not a yes/no value", () => {
 		responses["http://h/state"] = "0";
 		await jest.advanceTimersByTimeAsync(5000);
 		expect(await on(api).getHandler()).toBe("0");
+	});
+});
+
+describe("the last value that was set", () => {
+	const heater = (extra = {}) => ({
+		name: "Heater",
+		service: "Switch",
+		characteristics: [{ characteristic: "On", set: { url: "http://h/set?v={value}" } }],
+		...extra,
+	});
+	const on = (api) => serviceOf(registered(api)[0]).characteristics[0];
+	// What Homebridge does at a restart: the accessory comes back from its cache, with the same `context`
+	const restart = (accessory, config) => launch(config, { cached: [accessory] });
+	const onOf = (accessory) => serviceOf(accessory).characteristics[0];
+
+	test("is saved in the context of the accessory, once for a burst of sets", async () => {
+		jest.useFakeTimers();
+		const { api } = launch({ devices: [heater()] });
+		const [accessory] = registered(api);
+		await on(api).setHandler(true);
+		await on(api).setHandler(false);
+		await on(api).setHandler(true);
+		await jest.advanceTimersByTimeAsync(0);
+		expect(accessory.context.lastValues).toEqual({ On: true });
+		expect(api.updatePlatformAccessories).not.toHaveBeenCalled();
+
+		await jest.advanceTimersByTimeAsync(2000);
+		expect(api.updatePlatformAccessories).toHaveBeenCalledTimes(1);
+		expect(api.updatePlatformAccessories).toHaveBeenCalledWith([accessory]);
+	});
+
+	test("is back after a restart, and templates see it", async () => {
+		jest.useFakeTimers();
+		const first = launch({ devices: [heater()] });
+		const [accessory] = registered(first.api);
+		await on(first.api).setHandler(true);
+		await jest.advanceTimersByTimeAsync(2000);
+
+		fetchMock.mockClear();
+		const second = restart(accessory, { devices: [heater()] });
+		const restored = onOf(accessory);
+		expect(await restored.getHandler()).toBe(true);
+		expect(restored.updateValue).toHaveBeenCalledWith(true);
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(second.platform.controllers[0].device.state.On).toBe(true);
+	});
+
+	test("a value that is set with a delay is saved when the request worked, not before", async () => {
+		jest.useFakeTimers();
+		const { api } = launch({ devices: [heater({ setterDelay: 1000 })] });
+		const [accessory] = registered(api);
+		await on(api).setHandler(true);
+		expect(accessory.context.lastValues).toBeUndefined();
+		await jest.advanceTimersByTimeAsync(1000);
+		expect(accessory.context.lastValues).toEqual({ On: true });
+	});
+
+	test("a failed set is not saved", async () => {
+		responses["http://h/set?v=true"] = new Error("down");
+		const { api } = launch({ devices: [heater()] });
+		const [accessory] = registered(api);
+		await expect(on(api).setHandler(true)).rejects.toBeDefined();
+		expect(accessory.context.lastValues).toBeUndefined();
+	});
+
+	test("a state that was never set shows No Response, and not off", async () => {
+		const { api } = launch({ devices: [heater()] });
+		await expect(on(api).getHandler()).rejects.toMatchObject({ status: -70402 });
+	});
+
+	test("a state that was set in this run is answered", async () => {
+		const { api } = launch({ devices: [heater()] });
+		await on(api).setHandler(true);
+		on(api).value = true; // HAP-NodeJS stores the value that the handler accepted
+		expect(await on(api).getHandler()).toBe(true);
+	});
+
+	test("a value that is not a state keeps the start value of HomeKit", async () => {
+		const { api } = launch({
+			devices: [
+				{
+					name: "Lamp",
+					service: "Lightbulb",
+					optionCharacteristic: ["Brightness"],
+					characteristics: [{ characteristic: "Brightness", set: { url: "http://h/set?v={value}" } }],
+				},
+			],
+		});
+		const brightness = serviceOf(registered(api)[0], "light").characteristics.find(
+			(c) => c.displayName === "Brightness"
+		);
+		brightness.value = 0;
+		expect(await brightness.getHandler()).toBe(0);
+	});
+
+	test("a characteristic with a get action is not saved, it is read", async () => {
+		responses["http://h/state"] = "1";
+		const device = heater();
+		device.characteristics[0].get = { url: "http://h/state" };
+		const { api } = launch({ devices: [device] });
+		const [accessory] = registered(api);
+		await on(api).setHandler(true);
+		expect(accessory.context.lastValues).toBeUndefined();
+	});
+
+	test("the values of characteristics that are not set-only any more are forgotten", () => {
+		const cached = new FakeAccessory("Heater", "uuid:HttpAdvancedPlatform:Heater");
+		cached.context.lastValues = { On: true, Gone: true };
+		launch({ devices: [heater()] }, { cached: [cached] });
+		expect(cached.context.lastValues).toEqual({ On: true });
+	});
+
+	test("a disabled device keeps them", () => {
+		const cached = new FakeAccessory("Heater", "uuid:HttpAdvancedPlatform:Heater");
+		cached.context.lastValues = { On: true };
+		launch({ devices: [heater({ enabled: false })] }, { cached: [cached] });
+		expect(cached.context.lastValues).toEqual({ On: true });
+	});
+
+	test("a saved value that the characteristic refuses is not taken as known", async () => {
+		const cached = new FakeAccessory("Heater", "uuid:HttpAdvancedPlatform:Heater");
+		cached.context.lastValues = { On: "banana" };
+		const api = makeApi();
+		const Original = api.hap.Service.Switch;
+		api.hap.Service.Switch = class extends Original {
+			constructor(name) {
+				super(name);
+				this.characteristics[0].updateValue = () => {
+					throw new Error("refused");
+				};
+			}
+		};
+		const log = Object.assign(jest.fn(), { error: jest.fn() });
+		const platform = new HttpAdvancedPlatform(log, { platform: "HttpAdvancedPlatform", devices: [heater()] }, api);
+		platform.configureAccessory(cached);
+		api.emit("didFinishLaunching");
+		expect(log.error).not.toHaveBeenCalled();
+		await expect(serviceOf(cached).characteristics[0].getHandler()).rejects.toMatchObject({ status: -70402 });
+	});
+
+	test("the values of an additional service are kept apart from those of the main service", async () => {
+		jest.useFakeTimers();
+		const device = heater({
+			additionalServices: [
+				{
+					id: "second",
+					service: "Switch",
+					characteristics: [{ characteristic: "On", set: { url: "http://h/second?v={value}" } }],
+				},
+			],
+		});
+		const first = launch({ devices: [device] });
+		const [accessory] = registered(first.api);
+		const [main, second] = accessory.services.filter((service) => service.UUID === "switch");
+		await main.characteristics[0].setHandler(true);
+		await second.characteristics[0].setHandler(false);
+		expect(accessory.context.lastValues).toEqual({ On: true, "second.On": false });
+		await jest.advanceTimersByTimeAsync(2000);
+
+		restart(accessory, { devices: [device] });
+		const [again, secondAgain] = accessory.services.filter((service) => service.UUID === "switch");
+		expect(await again.characteristics[0].getHandler()).toBe(true);
+		expect(await secondAgain.characteristics[0].getHandler()).toBe(false);
+	});
+
+	test("is written to the cache when the device stops before the delay is over", async () => {
+		jest.useFakeTimers();
+		const { api, platform } = launch({ devices: [heater()] });
+		await on(api).setHandler(true);
+		platform.controllers[0].stop();
+		expect(api.updatePlatformAccessories).toHaveBeenCalledTimes(1);
+		await jest.advanceTimersByTimeAsync(5000);
+		expect(api.updatePlatformAccessories).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("a number outside the range", () => {
+	const sensor = (props, extra = {}) => ({
+		name: "Door",
+		service: "Lightbulb",
+		optionCharacteristic: ["Brightness"],
+		characteristics: [{ characteristic: "Brightness", props, get: { url: "http://h/level" } }],
+		...extra,
+	});
+	const brightness = (api) =>
+		serviceOf(registered(api)[0], "light").characteristics.find((c) => c.displayName === "Brightness");
+
+	test.each([["-1"], ["2"], ["1000"]])("is a failed read: %s", async (answer) => {
+		responses["http://h/level"] = answer;
+		const { api, log } = launch({ devices: [sensor({ minValue: 0, maxValue: 1 })] });
+		await expect(brightness(api).getHandler()).rejects.toMatchObject({ status: -70402 });
+		expect(brightness(api).updateValue).not.toHaveBeenCalled();
+		expect(log).toHaveBeenCalledWith(
+			"[Door] GetState function failed: %s",
+			expect.stringContaining("outside the range")
+		);
+	});
+
+	test.each([
+		["0", 0],
+		["1", 1],
+	])("%s is inside", async (answer, expected) => {
+		responses["http://h/level"] = answer;
+		const { api } = launch({ devices: [sensor({ minValue: 0, maxValue: 1 })] });
+		expect(await brightness(api).getHandler()).toBe(expected);
+	});
+
+	test("the range of the number format applies when there are no limits", async () => {
+		responses["http://h/level"] = "3000000000";
+		const { api } = launch({ devices: [sensor({})] });
+		await expect(brightness(api).getHandler()).rejects.toMatchObject({ status: -70402 });
+	});
+
+	test("a polled answer outside the range fails the poll and recovers", async () => {
+		jest.useFakeTimers();
+		responses["http://h/level"] = "-1";
+		const { api, log } = launch({ devices: [sensor({ minValue: 0, maxValue: 100 }, { forceRefreshDelay: 5 })] });
+		await jest.advanceTimersByTimeAsync(0);
+		await expect(brightness(api).getHandler()).rejects.toMatchObject({ status: -70402 });
+		expect(log).toHaveBeenCalledWith(
+			"[Door] Poller for %s errored: %s",
+			"Brightness",
+			expect.stringContaining("outside")
+		);
+		responses["http://h/level"] = "50";
+		await jest.advanceTimersByTimeAsync(5000);
+		expect(await brightness(api).getHandler()).toBe(50);
+	});
+});
+
+describe("a characteristic that cannot be built", () => {
+	test("a minimum above the maximum is reported at the start and the services stay", () => {
+		const cached = new FakeAccessory("Lamp", "uuid:HttpAdvancedPlatform:Lamp");
+		cached.addService(SwitchService, "Old");
+		cached.addService(HumidityService, "Humidity");
+		const before = [...cached.services];
+
+		const { api, log } = launch(
+			{
+				devices: [
+					{
+						name: "Lamp",
+						service: "Lightbulb",
+						optionCharacteristic: ["Brightness"],
+						characteristics: [{ characteristic: "Brightness", props: { minValue: 80, maxValue: 20 } }],
+					},
+				],
+			},
+			{ cached: [cached] }
+		);
+		expect(log.error).toHaveBeenCalledWith(expect.stringContaining('"minValue" (80) is higher than "maxValue" (20)'));
+		expect(cached.services).toEqual(before);
+		expect(api.unregisterPlatformAccessories).not.toHaveBeenCalled();
+	});
+
+	test("a build that fails halfway puts the old services back", () => {
+		const cached = new FakeAccessory("Lamp", "uuid:HttpAdvancedPlatform:Lamp");
+		cached.addService(SwitchService, "Old");
+		cached.addService(HumidityService, "Humidity");
+		const before = [...cached.services];
+
+		const api = makeApi();
+		const Original = api.hap.Service.Lightbulb;
+		api.hap.Service.Lightbulb = class extends Original {
+			constructor(name) {
+				super(name);
+				this.optionalCharacteristics[0].setProps = () => {
+					throw new Error("props that HAP-NodeJS refuses");
+				};
+			}
+		};
+		const log = Object.assign(jest.fn(), { error: jest.fn() });
+		const platform = new HttpAdvancedPlatform(
+			log,
+			{
+				platform: "HttpAdvancedPlatform",
+				devices: [
+					{
+						name: "Lamp",
+						service: "Lightbulb",
+						optionCharacteristic: ["Brightness"],
+						characteristics: [{ characteristic: "Brightness", props: { minValue: 5 } }],
+					},
+				],
+			},
+			api
+		);
+		platform.configureAccessory(cached);
+		api.emit("didFinishLaunching");
+
+		expect(log.error).toHaveBeenCalledWith(expect.stringContaining("props that HAP-NodeJS refuses"));
+		expect(cached.services.filter((service) => service.UUID !== "information")).toEqual(before);
+		expect(api.unregisterPlatformAccessories).not.toHaveBeenCalled();
+	});
+});
+
+describe("a device with an id and no name", () => {
+	test("keeps its cached accessory", () => {
+		const cached = new FakeAccessory("Pump", "uuid:HttpAdvancedPlatform:pump-1");
+		const { api, log } = launch({ devices: [{ id: "pump-1", name: "", service: "Switch" }] }, { cached: [cached] });
+		expect(log.error).toHaveBeenCalled();
+		expect(api.unregisterPlatformAccessories).not.toHaveBeenCalled();
+	});
+
+	test("a device with neither is not matched with any accessory", () => {
+		const cached = new FakeAccessory("Pump", "uuid:HttpAdvancedPlatform:Pump");
+		const { api } = launch({ devices: [{ name: "", service: "Switch" }] }, { cached: [cached] });
+		expect(api.unregisterPlatformAccessories).toHaveBeenCalled();
 	});
 });
