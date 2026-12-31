@@ -20,11 +20,13 @@ const platform = (devices, extra = {}) => ({
 const sensor = (name = "Air", extra = {}) => ({
 	name,
 	service: "CarbonDioxideSensor",
+	optionCharacteristic: ["CarbonDioxideLevel"],
 	characteristics: [
 		{
 			characteristic: "CarbonDioxideLevel",
 			get: { url: "http://air.local/api", mappers: [{ type: "jpath", jpath: "$.co2" }, { type: "number" }] },
 		},
+		{ characteristic: "CarbonDioxideDetected", get: { url: "http://air.local/api" } },
 	],
 	...extra,
 });
@@ -187,7 +189,7 @@ describe("first run", () => {
 		expect(ui.text()).not.toContain("Set up a device");
 		expect(ui.text()).toContain("Air");
 		expect(ui.$(".device-grid > [data-device] .card .card-title").textContent).toBe("Air");
-		expect(ui.text()).toContain("CarbonDioxideSensor · 1 characteristic(s)");
+		expect(ui.text()).toContain("CarbonDioxideSensor · 2 characteristic(s)");
 		expect(ui.log.schema).toEqual([]);
 		expect(ui.text()).toContain("Show standard form");
 	});

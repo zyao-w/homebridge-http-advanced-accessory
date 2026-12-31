@@ -11,6 +11,7 @@ const platform = (devices, extra = {}) => [
 const sensor = (extra = {}) => ({
 	name: "Air",
 	service: "CarbonDioxideSensor",
+	optionCharacteristic: ["CarbonDioxideLevel"],
 	characteristics: [
 		{
 			characteristic: "CarbonDioxideLevel",
@@ -19,6 +20,7 @@ const sensor = (extra = {}) => ({
 				mappers: [{ type: "jpath", jpath: "$.data.co2" }, { type: "number" }],
 			},
 		},
+		{ characteristic: "CarbonDioxideDetected", get: { url: "http://air.local/api" } },
 	],
 	...extra,
 });
@@ -38,7 +40,7 @@ describe("validate", () => {
 	test("reports nothing for a valid configuration", () => {
 		const result = handlers.validate({ config: platform([sensor()]) });
 		expect(result.platform).toEqual([]);
-		expect(result.devices).toEqual([{ index: 0, name: "Air", errors: [], warnings: [], characteristics: 1 }]);
+		expect(result.devices).toEqual([{ index: 0, name: "Air", errors: [], warnings: [], characteristics: 2 }]);
 	});
 
 	test("has nothing to report while the plugin is not configured", () => {

@@ -15,6 +15,15 @@ describe("README examples", () => {
 		expect(blocks.flatMap(devicesOf).length).toBeGreaterThan(5);
 	});
 
+	test("no example leaves the current state of a sensor, lock, door or alarm without an action", () => {
+		const warnings = [];
+		for (const device of blocks.flatMap(devicesOf)) {
+			const { device: checked } = validateDevice(device);
+			if (checked) normalizeDevice(checked, {}, { warn: (message) => warnings.push(message) });
+		}
+		expect(warnings.filter((message) => message.includes("No Response"))).toEqual([]);
+	});
+
 	test("every platform block is valid", () => {
 		for (const block of blocks) {
 			for (const platform of block.platforms || []) {
