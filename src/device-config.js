@@ -128,6 +128,10 @@ function createCharacteristic(entry, context, label) {
 	const name = entry.characteristic;
 	const where = `${label} ${name}`;
 	const characteristic = { name, props: entry.props || {} };
+	const { minValue, maxValue } = characteristic.props;
+	if (typeof minValue === "number" && typeof maxValue === "number" && minValue > maxValue) {
+		throw new Error(`${where}: "minValue" (${minValue}) is higher than "maxValue" (${maxValue})`);
+	}
 
 	if (entry.get) characteristic.get = createAction(entry.get, context, `${where} get`);
 	if (entry.set) {
@@ -284,9 +288,9 @@ function deviceName(device) {
 	return device && typeof device === "object" ? textOf(device.name) : "";
 }
 
-/** The identifier that names the accessory in HomeKit: the `id`, or the name when there is none. */
+/** The identifier that names the accessory in HomeKit: the `id`, or the name when there is none. "" when there is neither. */
 function deviceId(device) {
-	return textOf(device.id) || textOf(device.name);
+	return device && typeof device === "object" ? textOf(device.id) || textOf(device.name) : "";
 }
 
 module.exports = { normalizeDevice, deviceId, deviceName };

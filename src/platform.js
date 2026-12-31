@@ -61,8 +61,9 @@ class HttpAdvancedPlatform {
 		for (const raw of rawDevices) {
 			const label = deviceName(raw) ? `Device "${deviceName(raw)}"` : "A device";
 
-			// A device that cannot be loaded keeps its cached accessory so that a typo does not remove it from HomeKit
-			if (deviceName(raw)) {
+			// A device that cannot be loaded keeps its cached accessory so that a typo does not remove it from HomeKit.
+			// The accessory is named by the id, so a device with an id and no name keeps it too.
+			if (deviceId(raw)) {
 				seen.add(this._uuid(raw));
 			}
 
@@ -92,10 +93,10 @@ class HttpAdvancedPlatform {
 		this.status.flush();
 	}
 
-	/** Records why a device does not run, for the settings page. Devices without a name have nothing to show it under. */
+	/** Records why a device does not run, for the settings page. Devices with neither a name nor an id have nothing to show it under. */
 	_unloaded(raw, message) {
-		if (deviceName(raw)) {
-			this.status.unloaded({ id: this._uuid(raw), name: deviceName(raw), error: message });
+		if (deviceId(raw)) {
+			this.status.unloaded({ id: this._uuid(raw), name: deviceName(raw) || deviceId(raw), error: message });
 		}
 	}
 

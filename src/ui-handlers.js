@@ -421,7 +421,7 @@ function checkImported(raw, defaults) {
 function cachedStatus({ config, cached } = {}) {
 	const block = platformBlock(config);
 	const devices = block && Array.isArray(block.devices) ? block.devices : [];
-	const configured = new Set(devices.filter((device) => deviceName(device)).map(accessoryUuid));
+	const configured = new Set(devices.filter((device) => deviceId(device)).map(accessoryUuid));
 	const list = Array.isArray(cached) ? cached : [];
 	const known = new Set(list.map((accessory) => accessory.UUID || accessory.uuid));
 
@@ -440,7 +440,7 @@ function cachedStatus({ config, cached } = {}) {
 		accessories: [...accessories.values()],
 		// Devices that HomeKit has not seen yet; they are created at the next start
 		pending: devices
-			.filter((device) => deviceName(device))
+			.filter((device) => deviceId(device))
 			.filter((device) => !known.has(accessoryUuid(device)))
 			.map((device) => device.name),
 	};
@@ -568,7 +568,7 @@ function readStatus({ config, storagePath } = {}, { isAlive = processIsAlive, no
 		updatedAt: timeOf(written.updatedAt),
 		now: now(),
 		devices: configured.map((device) => {
-			const entry = deviceName(device) ? byId.get(accessoryUuid(device)) : undefined;
+			const entry = deviceId(device) ? byId.get(accessoryUuid(device)) : undefined;
 			return entry ? cleanStatus(entry) : null;
 		}),
 	};
