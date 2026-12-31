@@ -1488,3 +1488,139 @@ describe("characteristic names with punctuation", () => {
 		]);
 	});
 });
+
+describe("an id that is a number", () => {
+	const numeric = () => ({ name: "Pump", id: 12, service: "Switch" });
+
+	test("names the accessory by the same identifier at registration and at the next start", () => {
+		const first = launch({ devices: [numeric()] });
+		const [accessory] = registered(first.api);
+		expect(accessory.UUID).toBe("uuid:HttpAdvancedPlatform:12");
+
+		// The second start finds the accessory in the cache and keeps it
+		const second = launch({ devices: [numeric()] }, { cached: [accessory] });
+		expect(second.api.unregisterPlatformAccessories).not.toHaveBeenCalled();
+		expect(second.api.registerPlatformAccessories).not.toHaveBeenCalled();
+		expect(second.api.updatePlatformAccessories).toHaveBeenCalledWith([accessory]);
+	});
+
+	test("a device that fails to load keeps the accessory that its id names", () => {
+		const cached = new FakeAccessory("Pump", "uuid:HttpAdvancedPlatform:12");
+		const { api } = launch({ devices: [{ ...numeric(), forceRefreshDelay: "often" }] }, { cached: [cached] });
+		expect(api.unregisterPlatformAccessories).not.toHaveBeenCalled();
+	});
+});
+
+describe("an answer that is not a number", () => {
+	const lamp = (extra = {}) => ({
+		name: "Lamp",
+		service: "Lightbulb",
+		optionCharacteristic: ["Brightness"],
+		characteristics: [{ characteristic: "Brightness", get: { url: "http://h/level" } }],
+		...extra,
+	});
+	const brightness = (api) =>
+		serviceOf(registered(api)[0], "light").characteristics.find((c) => c.displayName === "Brightness");
+
+	test("fails a read with No Response and leaves the characteristic as it was", async () => {
+		responses["http://h/level"] = "40";
+		const { api, log } = launch({ devices: [lamp()] });
+		const characteristic = brightness(api);
+		expect(await characteristic.getHandler()).toBe(40);
+
+		responses["http://h/level"] = "offline";
+		await expect(characteristic.getHandler()).rejects.toMatchObject({ status: -70402 });
+		expect(characteristic.updateValue).toHaveBeenCalledTimes(1);
+		expect(log).toHaveBeenCalledWith("[Lamp] GetState function failed: %s", expect.stringContaining("not a number"));
+	});
+
+	test("an empty answer is not a number either", async () => {
+		responses["http://h/level"] = "";
+		const { api } = launch({ devices: [lamp()] });
+		await expect(brightness(api).getHandler()).rejects.toMatchObject({ status: -70402 });
+	});
+
+	test("fails a polled read, and the next good answer recovers it", async () => {
+		jest.useFakeTimers();
+		responses["http://h/level"] = "40";
+		const { api, log } = launch({ devices: [lamp({ forceRefreshDelay: 5 })] });
+		const characteristic = brightness(api);
+		await jest.advanceTimersByTimeAsync(0);
+		expect(await characteristic.getHandler()).toBe(40);
+
+		responses["http://h/level"] = "n/a";
+		await jest.advanceTimersByTimeAsync(5000);
+		await expect(characteristic.getHandler()).rejects.toMatchObject({ status: -70402 });
+		expect(log).toHaveBeenCalledWith(
+			"[Lamp] Poller for %s errored: %s",
+			"Brightness",
+			expect.stringContaining("not a number")
+		);
+
+		responses["http://h/level"] = "55";
+		await jest.advanceTimersByTimeAsync(5000);
+		expect(await characteristic.getHandler()).toBe(55);
+	});
+
+	test("resultOnError still replaces it only when the request fails", async () => {
+		responses["http://h/level"] = new Error("down");
+		const device = lamp();
+		device.characteristics[0].get.resultOnError = "0";
+		const { api } = launch({ devices: [device] });
+		expect(await brightness(api).getHandler()).toBe(0);
+	});
+
+	test("the status of the device shows the failure without the answer", async () => {
+		const fs = require("fs");
+		const os = require("os");
+		const path = require("path");
+		const storagePath = fs.mkdtempSync(path.join(os.tmpdir(), "platform-nan-"));
+		try {
+			responses["http://h/level"] = "offline";
+			const { api, platform } = launch({ devices: [lamp()] }, { storagePath });
+			await expect(brightness(api).getHandler()).rejects.toBeDefined();
+			platform.status.flush();
+			const written = fs.readFileSync(
+				path.join(storagePath, "homebridge-http-advanced-accessory", "status.json"),
+				"utf8"
+			);
+			const entry = JSON.parse(written).devices[0].characteristics[0];
+			expect(entry).toMatchObject({ state: "failing" });
+			expect(entry.lastError).toContain("not a number");
+			expect(written).not.toContain("offline");
+		} finally {
+			fs.rmSync(storagePath, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("addresses in the log", () => {
+	const secret = "http://admin:hunter2@h/api/KEY123/status?token=abc";
+
+	test("the debug log shows only the scheme and the host", async () => {
+		responses[secret] = "1";
+		const device = switchDevice({
+			debug: true,
+			characteristics: [{ characteristic: "On", get: { url: secret } }],
+		});
+		const { api, log } = launch({ devices: [device] });
+		await serviceOf(registered(api)[0]).characteristics[0].getHandler();
+		const written = JSON.stringify(log.mock.calls);
+		expect(written).toContain("http://h");
+		for (const hidden of ["hunter2", "admin", "KEY123", "token", "abc"]) expect(written).not.toContain(hidden);
+	});
+
+	test("an error that repeats the address does not log it", async () => {
+		fetchMock.mockImplementation(async (url) => {
+			throw Object.assign(new TypeError("fetch failed"), {
+				cause: new TypeError(`Request cannot be constructed from a URL that includes credentials: ${url}`),
+			});
+		});
+		const device = switchDevice({ characteristics: [{ characteristic: "On", get: { url: secret } }] });
+		const { api, log } = launch({ devices: [device] });
+		await expect(serviceOf(registered(api)[0]).characteristics[0].getHandler()).rejects.toBeDefined();
+		const written = JSON.stringify(log.mock.calls);
+		expect(written).toContain("http://h");
+		for (const hidden of ["hunter2", "admin", "KEY123", "token", "abc"]) expect(written).not.toContain(hidden);
+	});
+});
