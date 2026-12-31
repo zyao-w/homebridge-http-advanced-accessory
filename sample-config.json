@@ -181,10 +181,27 @@
                 {
                     "name": "CO2 Sensor",
                     "service": "CarbonDioxideSensor",
+                    "optionCharacteristic": ["CarbonDioxideLevel"],
                     "forceRefreshDelay": 30,
                     "debug": false,
                     "bearerToken": "env:CO2_API_TOKEN",
                     "characteristics": [
+                        {
+                            "characteristic": "CarbonDioxideDetected",
+                            "get": {
+                                "url": "https://example.com/api/",
+                                "mappers": [
+                                    {
+                                        "type": "jpath",
+                                        "jpath": "$.data.co2"
+                                    },
+                                    {
+                                        "type": "expression",
+                                        "expression": "isNaN(parseFloat(value)) ? \"inconclusive\" : value > 1200 ? 1 : 0"
+                                    }
+                                ]
+                            }
+                        },
                         {
                             "characteristic": "CarbonDioxideLevel",
                             "get": {
@@ -193,6 +210,9 @@
                                     {
                                         "type": "jpath",
                                         "jpath": "$.data.co2"
+                                    },
+                                    {
+                                        "type": "number"
                                     }
                                 ]
                             }

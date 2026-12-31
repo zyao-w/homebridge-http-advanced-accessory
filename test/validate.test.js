@@ -578,6 +578,15 @@ describe("validatePlatform", () => {
 		}
 	});
 
+	test("every device of the shipped sample-config.json sets up the current state of its service", () => {
+		const [platform] = platformSample.platforms;
+		const warnings = [];
+		for (const device of platform.devices) {
+			normalizeDevice(validateDevice(device).device, platform.defaults, { warn: (message) => warnings.push(message) });
+		}
+		expect(warnings).toEqual([]);
+	});
+
 	test("reports unknown settings and a wrong defaults block", () => {
 		expect(validatePlatform({ platform: "HttpAdvancedPlatform", devises: [] })).toEqual([
 			'has an unknown setting "devises"',
