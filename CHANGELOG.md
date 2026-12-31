@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.5.2 - 2026-12-31
+
+### Fixed
+
+- A mistake in a set address or body put the whole template in the log, in the error at startup and in `status.json`, with any key or token that it held (`http://device/set?apikey=SECRET&t=${Date.now()}`). The message now names the characteristic, the part (`in the url` or `in the body`) and the position, and never the template.
+- A bearer token with a line break (for example a `file:` token with two lines) was sent to `fetch`, whose error message repeats the whole header value, so the token reached the log. The token is now checked like a header value: the device is not loaded and the error names the device or the action, not the token. As a second guard, a header value (also the `Authorization` header) that a network error repeats is replaced by `***`, and the error no longer keeps the original error as `cause`.
+- With `setterDelay`, a failed request looked as if it had worked: HomeKit had its answer already and the error was dropped, so the Home app kept the new state while the device did not change. The failure is still logged, and the characteristic now goes back to the last value that is known to be true (the last set that worked or the last read, or else the value from before the set). A newer set that is on its way is left alone.
+- `"name": 12` (a number without quotes) had the problem that `"id": 12` had in 2.5.0: the accessory was not kept by name, so it was removed at every second start. The name, like the `id`, is now read as text in every place, including the manager page.
+- A yes/no characteristic (`On`, `Motion Detected`, ...) read any text that is not `1` or `true` as "no", so an answer such as `unavailable` showed "no motion". Only `true`, `false`, `1`, `0` and the same four as text are accepted now; anything else is a failed read (the "No Response" of 2.5.1 for numbers). **A device that answered `on`, `ON` or `True` was always shown as off; it now fails until the answer is mapped (a `static` mapper) to `1`/`0` or `true`/`false`.** A device that answered `off` and was shown correctly by accident has to map it too.
+
 ## 2.5.1 - 2026-12-31
 
 ### Fixed

@@ -161,7 +161,7 @@ The `platform` block belongs in the top-level `platforms` list of `config.json`.
 | `characteristics`                       | What to read and write, see [Characteristics](#characteristics).                                                                                                                                                                                                                |
 | `additionalServices`                    | More services on the same accessory, see [Additional services](#additional-services).                                                                                                                                                                                           |
 | `forceRefreshDelay`                     | Polling interval in seconds. Defaults to 0, which disables polling.                                                                                                                                                                                                             |
-| `setterDelay`                           | Milliseconds to wait before sending a _set_ request; if more arrive meanwhile, only the last one is sent. HomeKit gets its answer at once. Defaults to 0.                                                                                                                       |
+| `setterDelay`                           | Milliseconds to wait before sending a _set_ request; if more arrive meanwhile, only the last one is sent. HomeKit gets its answer at once; if the request then fails, the log says why and the characteristic goes back to its last known value, so the Home app shows what the device really does. Defaults to 0.                                                                                                                       |
 | `username`, `password`                  | HTTP Basic credentials, see [Authentication](#authentication).                                                                                                                                                                                                                  |
 | `bearerToken`                           | Bearer token, see [Authentication](#authentication).                                                                                                                                                                                                                            |
 | `headers`                               | Extra request headers, see [Custom headers](#custom-headers). Headers of `defaults` and of the device are combined.                                                                                                                                                             |
@@ -358,6 +358,7 @@ The value of the last expression is the result. A script sees `value`, `state` a
 
 A response with status 2xx that does not contain what the mappers expect is not an error by itself. Take care that it does not turn into a plausible value:
 
+- A value that does not fit the characteristic is a failed read, and HomeKit shows "No Response". For a number format (`int`, `uint8`, `float`, ...) the value must be a number: `offline`, an empty answer or `[]` fail. For a yes/no characteristic such as `On` or `Motion Detected` the value must be `true`, `false`, `1`, `0`, `"true"`, `"false"`, `"1"` or `"0"`, written exactly like this: HomeKit would read any other text, such as `unavailable`, `on` or `True`, as "no". Map such an answer with a `static` mapper.
 - A mapper chain that ends with the word `inconclusive` means "no usable answer". The `inconclusive` action of a _get_ runs; without one the request fails, HomeKit shows the accessory as not responding and the log says `Inconclusive response and no fallback action`.
 - The `jpath` mapper returns `inconclusive` when the response is not a JSON object. When the path does not exist it returns `[]` (an empty list, as text).
 - Mappers after it receive that text. `toNumber(value)` turns both into 0, so a broken API can show as "0 ppm" or "air quality excellent". To turn them into an error, put a [`number` mapper](#number-mapper) after them, or end a numeric chain with an expression that returns `inconclusive` for anything that is not a number:
@@ -397,7 +398,7 @@ To keep a token out of `config.json`, `bearerToken` can reference an environment
 | `"env:MY_TOKEN"`        | Environment variable `MY_TOKEN`                           |
 | `"file:/path/to/token"` | Content of the file (whitespace and newlines are trimmed) |
 
-Leading and trailing whitespace is always trimmed. If the environment variable or the file cannot be read, an error is logged and the requests fail; they do not fall back to Basic authentication. The `bearerToken` of an action overrides the one of the device.
+Leading and trailing whitespace is always trimmed. If the environment variable or the file cannot be read, an error is logged and the requests fail; they do not fall back to Basic authentication. A token that contains a line break (a file with two lines) is a mistake in the configuration: the device is not loaded and the log says so, without the token. The `bearerToken` of an action overrides the one of the device.
 
 ### Custom headers
 
@@ -1193,3 +1194,4 @@ Main changes in this fork, as required by section 4 of the license. [CHANGELOG.m
 - 2.4.0: a manager page and a setup wizard for the Homebridge UI, next to the standard form.
 - 2.5.0: disabling a device (`enabled`), the live state of the devices on the manager page, and importing devices from JSON.
 - 2.5.1: a number as `id` keeps its accessory, an answer that is not a number is a failed read, and the log shows no login, path or query of an address.
+- 2.5.2: no address, body or token in error messages, a failed delayed set is undone in the Home app, a number as `name` keeps its accessory, and an answer that is not yes or no is a failed read.
