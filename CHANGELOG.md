@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.5.4 - 2026-12-31
+
+### Fixed
+
+- The CO2 sensor example (README and `sample-config.json`) only set `CarbonDioxideLevel`, which is optional in HomeKit and was not in `optionCharacteristic`, so it was never read. `CarbonDioxideDetected`, which HomeKit needs, was not set up, and answered with its start value 0 ("normal"). A user who copied the example got a CO2 sensor that always said "normal". Both examples now set `CarbonDioxideDetected` (with a threshold of 1200 ppm, as in the other CO2 example) and list `CarbonDioxideLevel` in `optionCharacteristic`.
+- The same applied to every sensor, lock, door or alarm whose current state was not set up. For `SmokeSensor`, `CarbonMonoxideSensor`, `CarbonDioxideSensor`, `LeakSensor`, `ContactSensor`, `MotionSensor`, `OccupancySensor`, `LockMechanism`, `GarageDoorOpener`, `Door` and `SecuritySystem`, the characteristic that tells the current state (`SmokeDetected`, `CarbonMonoxideDetected`, `CarbonDioxideDetected`, `LeakDetected`, `ContactSensorState`, `MotionDetected`, `OccupancyDetected`, `LockCurrentState`, `CurrentDoorState`, `CurrentPosition`, `SecuritySystemCurrentState`) with no entry, or an entry with neither `get` nor `set`, now answers with an error, so the Home app shows "No Response", and a warning names the missing characteristic (in the log at the start, and on the manager page). This also covers the services of `additionalServices`. No other characteristic is checked: a thermostat without an entry for `TemperatureDisplayUnits` keeps working. **A device that left this out used to show its safe state, and now shows "No Response" until the characteristic is added.**
+
 ## 2.5.3 - 2026-12-31
 
 ### Fixed

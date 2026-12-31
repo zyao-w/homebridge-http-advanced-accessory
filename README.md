@@ -194,6 +194,22 @@ Read requests with the same method, URL, body and credentials that are in flight
 - `set` is the action that writes the value. Without it a value set from HomeKit is accepted, but nothing is sent.
 - `props` overrides properties of the characteristic: `format`, `unit`, `minValue`, `maxValue`, `minStep`, `validValues`, `validValueRanges`, `perms` and `maxLen`.
 
+**The current state of a sensor, lock, door or alarm must be set up.** HomeKit needs one characteristic that tells what the accessory is doing now, and its start value is the safe one ("no smoke", "closed", "locked", "disarmed"). When the configuration has no entry for it, or an entry with neither `get` nor `set`, the Home app would show that safe state whatever happens. So the log warns at the start (and the manager page lists the warning), and HomeKit gets an error for it, which the Home app shows as "No Response". The characteristics are:
+
+- `SmokeSensor`: `SmokeDetected`
+- `CarbonMonoxideSensor`: `CarbonMonoxideDetected`
+- `CarbonDioxideSensor`: `CarbonDioxideDetected`
+- `LeakSensor`: `LeakDetected`
+- `ContactSensor`: `ContactSensorState`
+- `MotionSensor`: `MotionDetected`
+- `OccupancySensor`: `OccupancyDetected`
+- `LockMechanism`: `LockCurrentState`
+- `GarageDoorOpener`: `CurrentDoorState`
+- `Door`: `CurrentPosition`
+- `SecuritySystem`: `SecuritySystemCurrentState`
+
+The optional characteristics next to it, such as `CarbonDioxideLevel`, do not replace it, and need `optionCharacteristic` to be exposed at all. Other characteristics, such as the `TemperatureDisplayUnits` of a thermostat, are not checked and keep working without an entry. This also applies to the services of `additionalServices`.
+
 ### Additional services
 
 One accessory can carry more than one HomeKit service, for example a CO2 sensor that also reports temperature and humidity, or a sensor with a battery. The service of the device (`service` and `characteristics`) stays as it is; every further service is an entry of `additionalServices`:
@@ -520,22 +536,30 @@ Each example is one entry of the `devices` list.
 
 ### Bearer token and JSONPath: CO2 sensor
 
+A CO2 sensor in HomeKit needs `CarbonDioxideDetected`, the "normal" or "abnormal" state that the Home app shows and notifies about. `CarbonDioxideLevel` (ppm) is optional, so it is listed in `optionCharacteristic`. Both read the same URL, so the plugin sends one request. Without an entry for `CarbonDioxideDetected` with a `get` or `set` action, the log warns about it and HomeKit shows "No Response" for the sensor (see [Characteristics](#characteristics)).
+
 ```json
 {
   "name": "CO2 Sensor",
   "service": "CarbonDioxideSensor",
+  "optionCharacteristic": ["CarbonDioxideLevel"],
   "bearerToken": "YOUR_BEARER_TOKEN",
   "characteristics": [
+    {
+      "characteristic": "CarbonDioxideDetected",
+      "get": {
+        "url": "https://example.com/api/",
+        "mappers": [
+          { "type": "jpath", "jpath": "$.data.co2" },
+          { "type": "expression", "expression": "isNaN(parseFloat(value)) ? \"inconclusive\" : value > 1200 ? 1 : 0" }
+        ]
+      }
+    },
     {
       "characteristic": "CarbonDioxideLevel",
       "get": {
         "url": "https://example.com/api/",
-        "mappers": [
-          {
-            "type": "jpath",
-            "jpath": "$.data.co2"
-          }
-        ]
+        "mappers": [{ "type": "jpath", "jpath": "$.data.co2" }, { "type": "number" }]
       }
     }
   ]
@@ -1196,3 +1220,4 @@ Main changes in this fork, as required by section 4 of the license. [CHANGELOG.m
 - 2.5.1: a number as `id` keeps its accessory, an answer that is not a number is a failed read, and the log shows no login, path or query of an address.
 - 2.5.2: no address, body or token in error messages, a failed delayed set is undone in the Home app, a number as `name` keeps its accessory, and an answer that is not yes or no is a failed read.
 - 2.5.3: the last value of a set-only characteristic survives a restart, a number outside the range is a failed read, a failed build leaves the other services, and a device with an id and no name keeps its accessory.
+- 2.5.4: the CO2 example sets `CarbonDioxideDetected`, and a sensor, lock, door or alarm whose current state is not set up shows "No Response" and a warning, not its safe state.
