@@ -1,4 +1,4 @@
-const { normalizeDevice, deviceId } = require("./device-config.js");
+const { normalizeDevice, deviceId, deviceName } = require("./device-config.js");
 const { validateDevice } = require("./validate.js");
 
 /**
@@ -30,4 +30,4 @@ function prepareDevice(raw, defaults = {}, options = {}) {
 	}
 }
 
-module.exports = { prepareDevice, deviceId };
+module.exports = { prepareDevice, deviceId, deviceName };

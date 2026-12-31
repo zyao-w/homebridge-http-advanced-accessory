@@ -34,12 +34,19 @@ function informationValue(value, fallback) {
 	return typeof text === "string" && text.trim() ? text.trim() : fallback;
 }
 
-function resolveToken(value) {
+// An unreadable token is reported in `error`. A token that is read but has a line break is a mistake in the
+// configuration and throws, like a header value with one: the request would fail with a message that holds the token.
+function resolveToken(value, where) {
+	let token;
 	try {
-		return { bearerToken: resolveBearerToken(value) };
+		token = resolveBearerToken(value);
 	} catch (error) {
 		return { bearerToken: "", error };
 	}
+	if (/[\r\n]/.test(token)) {
+		throw new Error(`${where}: the bearer token contains a line break`);
+	}
+	return { bearerToken: token };
 }
 
 // Mappers are written flat ({ type, regexp }); the mapper classes take their parameters separately
@@ -82,7 +89,7 @@ function createAction(definition, context, where) {
 	}
 	if (definition.bearerToken !== undefined) {
 		// Overrides the device and platform token for this action only
-		action.auth = resolveToken(definition.bearerToken);
+		action.auth = resolveToken(definition.bearerToken, where);
 	}
 	if (Array.isArray(definition.headers) && mergeHeaders(definition.headers).length > 0) {
 		// Sent in addition to the headers of the device; the same name replaces them
@@ -97,14 +104,19 @@ function createAction(definition, context, where) {
 	return action;
 }
 
-// Set templates are compiled when the device loads, so a mistake shows at startup and not on the first set
+// Set templates are compiled when the device loads, so a mistake shows at startup and not on the first set.
+// The message names the part and the position, never the template: an address can carry a key or a token.
 function checkTemplates(action, context, where) {
-	try {
-		for (const template of [action.url, action.body]) {
-			if (template) compileTemplate(template, { unsafe: context.allowUnsafeEval });
+	for (const [part, template] of [
+		["url", action.url],
+		["body", action.body],
+	]) {
+		if (!template) continue;
+		try {
+			compileTemplate(template, { unsafe: context.allowUnsafeEval });
+		} catch (error) {
+			throw new Error(`${where}: ${error.message} (in the ${part}). Full JavaScript needs "allowUnsafeEval": true`);
 		}
-	} catch (error) {
-		throw new Error(`${where}: ${error.message}. Full JavaScript needs "allowUnsafeEval": true`);
 	}
 }
 
@@ -212,7 +224,7 @@ function normalizeDevice(device, defaults = {}, options = {}) {
 	}
 
 	const forceRefreshDelay = settings.forceRefreshDelay || 0;
-	const token = resolveToken(settings.bearerToken);
+	const token = resolveToken(settings.bearerToken, `Device "${device.name}"`);
 	// The headers of the platform defaults come first, so that a device can replace them by name
 	const headers = resolveHeaders(mergeHeaders(defaults.headers, device.headers), `Device "${device.name}"`);
 	const state = {};
@@ -257,14 +269,24 @@ function normalizeDevice(device, defaults = {}, options = {}) {
 	};
 }
 
-/**
- * The identifier that names the accessory in HomeKit: the `id`, or the name when there is none. The validation turns
- * a number or a boolean `id` into text ("id": 12 is "12"), so the same is done here for a device that is not checked
- * yet, and a checked and an unchecked device of one entry give the same identifier.
- */
-function deviceId(device) {
-	const id = typeof device.id === "number" || typeof device.id === "boolean" ? String(device.id) : device.id;
-	return typeof id === "string" && id ? id : device.name;
+// The validation turns a number or a boolean into text ("name": 12 is "12"), so the same is done here for a device
+// that is not checked yet. A checked and an unchecked device of one entry then give the same name and identifier.
+function textOf(value) {
+	return typeof value === "number" || typeof value === "boolean"
+		? String(value)
+		: typeof value === "string"
+			? value
+			: "";
 }
 
-module.exports = { normalizeDevice, deviceId };
+/** The name of a device as text, or "" when it has none. */
+function deviceName(device) {
+	return device && typeof device === "object" ? textOf(device.name) : "";
+}
+
+/** The identifier that names the accessory in HomeKit: the `id`, or the name when there is none. */
+function deviceId(device) {
+	return textOf(device.id) || textOf(device.name);
+}
+
+module.exports = { normalizeDevice, deviceId, deviceName };

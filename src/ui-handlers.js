@@ -4,7 +4,7 @@ const HttpClient = require("./http/client.js");
 const ActionRunner = require("./runner.js");
 const { INCONCLUSIVE } = require("./mappers/index.js");
 const { migrateConfig } = require("./migrate.js");
-const { prepareDevice, deviceId } = require("./prepare-device.js");
+const { prepareDevice, deviceId, deviceName } = require("./prepare-device.js");
 const { suggestPaths } = require("./suggest.js");
 const { renderTemplate } = require("./template.js");
 const { validatePlatform } = require("./validate.js");
@@ -81,7 +81,7 @@ function validate({ config } = {}) {
 	const results = [];
 
 	rawDevices.forEach((raw, index) => {
-		const name = raw && typeof raw.name === "string" ? raw.name : "";
+		const name = deviceName(raw);
 		const result = { index, name, errors: [], warnings: [], characteristics: 0 };
 		results.push(result);
 
@@ -406,7 +406,7 @@ function checkImported(raw, defaults) {
 	const errors = [...prepared.validationErrors];
 	if (prepared.error) errors.push(prepared.error.message);
 	return {
-		name: typeof device.name === "string" ? device.name : "",
+		name: deviceName(device),
 		service: typeof device.service === "string" ? device.service : "",
 		device,
 		errors,
@@ -421,9 +421,7 @@ function checkImported(raw, defaults) {
 function cachedStatus({ config, cached } = {}) {
 	const block = platformBlock(config);
 	const devices = block && Array.isArray(block.devices) ? block.devices : [];
-	const configured = new Set(
-		devices.filter((device) => device && typeof device.name === "string" && device.name).map(accessoryUuid)
-	);
+	const configured = new Set(devices.filter((device) => deviceName(device)).map(accessoryUuid));
 	const list = Array.isArray(cached) ? cached : [];
 	const known = new Set(list.map((accessory) => accessory.UUID || accessory.uuid));
 
@@ -442,7 +440,7 @@ function cachedStatus({ config, cached } = {}) {
 		accessories: [...accessories.values()],
 		// Devices that HomeKit has not seen yet; they are created at the next start
 		pending: devices
-			.filter((device) => device && typeof device.name === "string" && device.name)
+			.filter((device) => deviceName(device))
 			.filter((device) => !known.has(accessoryUuid(device)))
 			.map((device) => device.name),
 	};
@@ -570,8 +568,7 @@ function readStatus({ config, storagePath } = {}, { isAlive = processIsAlive, no
 		updatedAt: timeOf(written.updatedAt),
 		now: now(),
 		devices: configured.map((device) => {
-			const entry =
-				device && typeof device.name === "string" && device.name ? byId.get(accessoryUuid(device)) : undefined;
+			const entry = deviceName(device) ? byId.get(accessoryUuid(device)) : undefined;
 			return entry ? cleanStatus(entry) : null;
 		}),
 	};

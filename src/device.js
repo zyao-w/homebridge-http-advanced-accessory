@@ -42,6 +42,8 @@ class DeviceController {
 		this.poller = new Poller({ log: (message) => this.debugLog(message) });
 		this.runner = new ActionRunner({ client: this.client, log, debug: device.debug, authError: device.authError });
 		this.setTimers = new Map();
+		// Per characteristic with a delayed set: the value from before the first set, and the number of the last set
+		this.pendingSets = new Map();
 		// Characteristics whose last poll failed; HomeKit reads them as a communication error until a poll succeeds
 		this.pollFailures = new Set();
 		// When each failing poll started and when it was last logged
@@ -230,20 +232,28 @@ class DeviceController {
 	}
 
 	/**
-	 * Converts a mapped value to the number format of the characteristic. A value that is not a number is a failed
-	 * read: it is thrown so that the callers handle it like a failed request, and HomeKit shows "No Response".
-	 * Without it NaN would be taken as a good answer, and a sensor would stay on its last state.
+	 * Checks a mapped value against the format of the characteristic and converts a number. A value that does not fit is
+	 * a failed read: it is thrown so that the callers handle it like a failed request, and HomeKit shows "No Response".
+	 * Without it NaN would be taken as a good answer, and text that HomeKit does not know would become "no" (HAP-NodeJS
+	 * reads everything but "1" and "true" as false), so a sensor would stay on its last state or show "no motion".
 	 */
 	_convert(characteristic, value) {
 		const { format } = characteristic.props;
+		// The values are not put in the messages, which go to the log and the status file
+		if (format === "bool") {
+			// Exactly the values that HAP-NodeJS reads as they are written; "True" or " 1" would be read as "no"
+			if (![true, false, 0, 1, "true", "false", "0", "1"].includes(value)) {
+				throw new Error("The answer is not a yes/no value, so it was not used");
+			}
+			return value;
+		}
 		const isInteger = INTEGER_FORMATS.includes(format);
 		if (!isInteger && format !== "float") {
 			return value;
 		}
 		const number = isInteger ? parseInt(value) : parseFloat(value);
 		if (Number.isNaN(number)) {
-			// The value is left out of the message, which goes to the log and the status file
-			throw new Error(`The answer is not a number, so it was not used`);
+			throw new Error("The answer is not a number, so it was not used");
 		}
 		return number;
 	}
@@ -353,13 +363,42 @@ class DeviceController {
 			clearTimeout(this.setTimers.get(characteristic));
 			this.debugLog("clearing timeout for setter " + name);
 		}
+		// The value to go back to when the request fails: the one that was last confirmed, or read, before this set
+		const pending = this.pendingSets.get(characteristic) || {
+			previous: slot.state[slot.name] ?? characteristic.value,
+			count: 0,
+		};
+		pending.count += 1;
+		const count = pending.count;
+		this.pendingSets.set(characteristic, pending);
 		this.setTimers.set(
 			characteristic,
 			setTimeout(() => {
 				this.setTimers.delete(characteristic);
-				this._dispatchSet(slot, entry.set, value).catch(() => {});
+				this._dispatchSet(slot, entry.set, value).then(
+					() => this._finishSet(slot, characteristic, count),
+					() => this._finishSet(slot, characteristic, count, true)
+				);
 			}, this.device.setterDelay)
 		);
+	}
+
+	/**
+	 * Ends a delayed set. HomeKit has been told that it worked, so a failure puts the last known value back, and the
+	 * Home app shows what the device really does. A newer set that is on its way decides on its own.
+	 */
+	_finishSet(slot, characteristic, count, failed = false) {
+		const pending = this.pendingSets.get(characteristic);
+		if (!pending || pending.count !== count) {
+			return;
+		}
+		this.pendingSets.delete(characteristic);
+		// A set that worked or a read in the meantime is newer than the value from before the first set
+		const known = slot.state[slot.name] ?? pending.previous;
+		if (failed && known !== undefined && known !== null) {
+			this.debugLog("restoring the last known value %s after the failed set", known);
+			characteristic.updateValue(known);
+		}
 	}
 
 	async _dispatchSet(slot, action, value) {
@@ -389,6 +428,7 @@ class DeviceController {
 		this.unsubscribers = [];
 		for (const timer of this.setTimers.values()) clearTimeout(timer);
 		this.setTimers.clear();
+		this.pendingSets.clear();
 	}
 }
 

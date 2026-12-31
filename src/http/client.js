@@ -3,6 +3,9 @@ const { buildAuthorization } = require("./auth.js");
 const Limiter = require("./limiter.js");
 const { redactText } = require("../redact.js");
 
+// Shorter values are not looked for in an error text, they would hide parts of ordinary words
+const MIN_SECRET = 4;
+
 function sleep(ms) {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -172,7 +175,8 @@ class HttpClient {
 			const response = await this.fetch(request.url, init);
 			return { status: response.status, body: await response.text() };
 		} catch (error) {
-			throw describeError(error, this.timeout, request.url);
+			const secrets = [authorization, ...[...headers.values()].map(([, value]) => value)];
+			throw describeError(error, this.timeout, request.url, secrets);
 		}
 	}
 }
@@ -190,14 +194,20 @@ function httpError(status) {
 
 // Error messages must not contain the URL, which may carry credentials in its query string. Some network errors repeat
 // the address in their text ("Failed to parse URL from ..."), so it is hidden there too.
-function describeError(error, timeout, url) {
+function describeError(error, timeout, url, secrets = []) {
 	if (error && error.name === "TimeoutError") {
 		return new Error("Request timed out after " + timeout + "ms");
 	}
 	const detail = (error && error.cause && error.cause.message) || (error && error.message) || String(error);
-	const described = new Error(redactText(detail, url));
-	described.cause = error;
-	return described;
+	let text = redactText(detail, url);
+	// fetch can repeat a header value in its message, for example "Bearer ..." is an invalid header value
+	for (const secret of secrets) {
+		if (typeof secret === "string" && secret.length >= MIN_SECRET && text.includes(secret)) {
+			text = text.split(secret).join("***");
+		}
+	}
+	// The original error is not kept as `cause`: its message still holds the address and the header values
+	return new Error(text);
 }
 
 module.exports = HttpClient;

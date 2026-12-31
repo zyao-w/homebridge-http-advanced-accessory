@@ -1,5 +1,5 @@
 const DeviceController = require("./device.js");
-const { prepareDevice, deviceId } = require("./prepare-device.js");
+const { prepareDevice, deviceId, deviceName } = require("./prepare-device.js");
 const { PLUGIN_NAME, PLATFORM_NAME } = require("./constants.js");
 const { validatePlatform } = require("./validate.js");
 const { StatusReporter } = require("./status.js");
@@ -59,10 +59,10 @@ class HttpAdvancedPlatform {
 		const update = [];
 
 		for (const raw of rawDevices) {
-			const label = raw && typeof raw.name === "string" ? `Device "${raw.name}"` : "A device";
+			const label = deviceName(raw) ? `Device "${deviceName(raw)}"` : "A device";
 
 			// A device that cannot be loaded keeps its cached accessory so that a typo does not remove it from HomeKit
-			if (raw && typeof raw.name === "string" && raw.name) {
+			if (deviceName(raw)) {
 				seen.add(this._uuid(raw));
 			}
 
@@ -94,8 +94,8 @@ class HttpAdvancedPlatform {
 
 	/** Records why a device does not run, for the settings page. Devices without a name have nothing to show it under. */
 	_unloaded(raw, message) {
-		if (raw && typeof raw.name === "string" && raw.name) {
-			this.status.unloaded({ id: this._uuid(raw), name: raw.name, error: message });
+		if (deviceName(raw)) {
+			this.status.unloaded({ id: this._uuid(raw), name: deviceName(raw), error: message });
 		}
 	}
 
