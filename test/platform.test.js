@@ -173,7 +173,7 @@ beforeEach(() => {
 		if (response && typeof response === "object") {
 			return { status: response.status, text: async () => response.body || "" };
 		}
-		return { status: 200, text: async () => (response === undefined ? "" : response) };
+		return { status: 200, text: async () => (response === undefined ? "1" : response) };
 	});
 	global.fetch = fetchMock;
 });
@@ -632,7 +632,7 @@ describe("reading", () => {
 	});
 
 	test("simultaneous gets of the same request issue one HTTP request", async () => {
-		responses["http://h/status"] = "5";
+		responses["http://h/status"] = "1";
 		const { api } = launch({
 			devices: [
 				{
@@ -683,7 +683,7 @@ describe("writing", () => {
 	test("scales a polled value and treats a non-number as an error", async () => {
 		jest.useFakeTimers();
 		responses["http://h/level"] = "255";
-		const scale = { type: "scale", inputMin: 0, inputMax: 255, outputMin: 0, outputMax: 100 };
+		const scale = { type: "scale", inputMin: 0, inputMax: 255, outputMin: 0, outputMax: 1 };
 		const device = switchDevice({
 			forceRefreshDelay: 5,
 			characteristics: [{ characteristic: "On", get: { url: "http://h/level", mappers: [scale] } }],
@@ -691,7 +691,7 @@ describe("writing", () => {
 		const { api } = launch({ devices: [device] });
 		const characteristic = characteristicOf(api);
 		await jest.advanceTimersByTimeAsync(0);
-		expect(await characteristic.getHandler()).toBe(100);
+		expect(await characteristic.getHandler()).toBe(1);
 
 		responses["http://h/level"] = "offline";
 		await jest.advanceTimersByTimeAsync(5000);
@@ -1111,7 +1111,7 @@ describe("polling", () => {
 			{ characteristic: "On", get: { url: "http://h/status" } },
 			{
 				characteristic: "Brightness",
-				get: { url: "http://h/status", mappers: [{ type: "static", mapping: [{ from: "7", to: "70" }] }] },
+				get: { url: "http://h/status", mappers: [{ type: "static", mapping: [{ from: "1", to: "70" }] }] },
 			},
 		],
 		...extra,
@@ -1119,13 +1119,13 @@ describe("polling", () => {
 
 	test("characteristics on the same request share one poll and publish coerced values", async () => {
 		jest.useFakeTimers();
-		responses["http://h/status"] = "7";
+		responses["http://h/status"] = "1";
 		const { api } = launch({ devices: [lamp()] });
 		const [on, brightness] = serviceOf(registered(api)[0], "light").characteristics;
 
 		await jest.advanceTimersByTimeAsync(0);
 		expect(fetchMock).toHaveBeenCalledTimes(1);
-		expect(on.updateValue).toHaveBeenLastCalledWith("7");
+		expect(on.updateValue).toHaveBeenLastCalledWith("1");
 		expect(brightness.updateValue).toHaveBeenLastCalledWith(70);
 
 		await jest.advanceTimersByTimeAsync(5000);
@@ -1134,12 +1134,12 @@ describe("polling", () => {
 
 	test("answers a get from the polled value without a request", async () => {
 		jest.useFakeTimers();
-		responses["http://h/status"] = "7";
+		responses["http://h/status"] = "1";
 		const { api } = launch({ devices: [lamp()] });
 		await jest.advanceTimersByTimeAsync(0);
 		fetchMock.mockClear();
 		const [on] = serviceOf(registered(api)[0], "light").characteristics;
-		expect(await on.getHandler()).toBe("7");
+		expect(await on.getHandler()).toBe("1");
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
@@ -1150,9 +1150,9 @@ describe("polling", () => {
 		await jest.advanceTimersByTimeAsync(0);
 		expect(log).toHaveBeenCalledWith("[Lamp] Poller for %s errored: %s", "On", "down");
 
-		responses["http://h/status"] = "7";
+		responses["http://h/status"] = "1";
 		await jest.advanceTimersByTimeAsync(5000);
-		expect(serviceOf(registered(api)[0], "light").characteristics[0].updateValue).toHaveBeenLastCalledWith("7");
+		expect(serviceOf(registered(api)[0], "light").characteristics[0].updateValue).toHaveBeenLastCalledWith("1");
 	});
 
 	describe("log noise of a failing poll", () => {
@@ -1187,7 +1187,7 @@ describe("polling", () => {
 			const { log } = launch({ devices: [lamp()] });
 			await jest.advanceTimersByTimeAsync(minutes(2));
 
-			responses["http://h/status"] = "7";
+			responses["http://h/status"] = "1";
 			await jest.advanceTimersByTimeAsync(10000);
 			expect(logged(log, "Poller for %s recovered after %s")).toHaveLength(1);
 			expect(logged(log, "Poller for %s recovered after %s")[0][2]).toBe("2m");
@@ -1202,7 +1202,7 @@ describe("polling", () => {
 
 		test("a healthy poll logs nothing", async () => {
 			jest.useFakeTimers();
-			responses["http://h/status"] = "7";
+			responses["http://h/status"] = "1";
 			const { log } = launch({ devices: [lamp()] });
 			await jest.advanceTimersByTimeAsync(minutes(10));
 			expect(logged(log, "Poller for %s errored: %s")).toHaveLength(0);
@@ -1212,19 +1212,19 @@ describe("polling", () => {
 
 	test("a failed poll makes HomeKit reads fail until a poll succeeds", async () => {
 		jest.useFakeTimers();
-		responses["http://h/status"] = "7";
+		responses["http://h/status"] = "1";
 		const { api } = launch({ devices: [lamp()] });
 		const [on] = serviceOf(registered(api)[0], "light").characteristics;
 		await jest.advanceTimersByTimeAsync(0);
-		expect(await on.getHandler()).toBe("7");
+		expect(await on.getHandler()).toBe("1");
 
 		responses["http://h/status"] = { status: 401, body: "{}" };
 		await jest.advanceTimersByTimeAsync(5000);
 		await expect(on.getHandler()).rejects.toMatchObject({ status: -70402 });
 
-		responses["http://h/status"] = "8";
+		responses["http://h/status"] = "0";
 		await jest.advanceTimersByTimeAsync(5000);
-		expect(await on.getHandler()).toBe("8");
+		expect(await on.getHandler()).toBe("0");
 	});
 
 	test("a poll that fails before it ever succeeded makes HomeKit reads fail", async () => {
@@ -1622,5 +1622,222 @@ describe("addresses in the log", () => {
 		const written = JSON.stringify(log.mock.calls);
 		expect(written).toContain("http://h");
 		for (const hidden of ["hunter2", "admin", "KEY123", "token", "abc"]) expect(written).not.toContain(hidden);
+	});
+});
+
+describe("a mistake in a set address or body", () => {
+	const broken = (url, body) => ({
+		name: "Pump",
+		service: "Switch",
+		characteristics: [{ characteristic: "On", set: { url, ...(body ? { body, httpMethod: "POST" } : {}) } }],
+	});
+
+	test("does not put the address in the log or in the status", () => {
+		const fs = require("fs");
+		const os = require("os");
+		const path = require("path");
+		const storagePath = fs.mkdtempSync(path.join(os.tmpdir(), "platform-template-"));
+		try {
+			const { log, platform } = launch(
+				{ devices: [broken("http://device/set?apikey=SECRET&t=${Date.now()}")] },
+				{ storagePath }
+			);
+			platform.status.flush();
+			const written =
+				JSON.stringify(log.mock.calls) +
+				JSON.stringify(log.error.mock.calls) +
+				fs.readFileSync(path.join(storagePath, "homebridge-http-advanced-accessory", "status.json"), "utf8");
+			expect(written).toContain("On set");
+			expect(written).toContain("in the url");
+			expect(written).toContain("position");
+			expect(written).not.toContain("SECRET");
+			expect(written).not.toContain("apikey");
+		} finally {
+			fs.rmSync(storagePath, { recursive: true, force: true });
+		}
+	});
+
+	test("does not put the body in the log", () => {
+		const { log } = launch({ devices: [broken("http://device/set", '{"password":"SECRET","t":${Date.now()}}')] });
+		const written = JSON.stringify(log.error.mock.calls);
+		expect(written).toContain("in the body");
+		expect(written).not.toContain("SECRET");
+		expect(written).not.toContain("password");
+	});
+});
+
+describe("a bearer token with a line break", () => {
+	const fs = require("fs");
+	const os = require("os");
+	const path = require("path");
+	let dir;
+	beforeEach(() => {
+		dir = fs.mkdtempSync(path.join(os.tmpdir(), "platform-token-"));
+		fs.writeFileSync(path.join(dir, "token"), "TOKEN-LINE-ONE\nTOKEN-LINE-TWO\n");
+	});
+	afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+	test("keeps the device from loading, and the log has no token", () => {
+		const { api, log } = launch({
+			devices: [switchDevice({ bearerToken: "file:" + path.join(dir, "token") })],
+		});
+		expect(registered(api)).toHaveLength(0);
+		const written = JSON.stringify(log.error.mock.calls);
+		expect(written).toContain("the bearer token contains a line break");
+		expect(written).not.toContain("TOKEN-LINE");
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	test("also when only one action has it", () => {
+		const device = switchDevice();
+		device.characteristics[0].get.bearerToken = "file:" + path.join(dir, "token");
+		const { api, log } = launch({ devices: [device] });
+		expect(registered(api)).toHaveLength(0);
+		expect(JSON.stringify(log.error.mock.calls)).not.toContain("TOKEN-LINE");
+	});
+
+	test("a failing request does not repeat a header value from the error of fetch", async () => {
+		fetchMock.mockImplementation(async (url, init) => {
+			throw Object.assign(new TypeError("fetch failed"), {
+				cause: new TypeError(`Headers.append: "${init.headers.Authorization}" is an invalid header value.`),
+			});
+		});
+		const { api, log } = launch({ devices: [switchDevice({ bearerToken: "TOKEN-ABCDEF" })] });
+		await expect(serviceOf(registered(api)[0]).characteristics[0].getHandler()).rejects.toBeDefined();
+		const written = JSON.stringify(log.mock.calls);
+		expect(written).toContain("is an invalid header value");
+		expect(written).not.toContain("TOKEN-ABCDEF");
+	});
+});
+
+describe("a delayed set that fails", () => {
+	const heater = () => ({
+		name: "Heater",
+		service: "Switch",
+		setterDelay: 1000,
+		characteristics: [{ characteristic: "On", set: { url: "http://h/set?v={value}" } }],
+	});
+	const on = (api) => serviceOf(registered(api)[0]).characteristics[0];
+
+	test("puts the last known value back, and tells why in the log", async () => {
+		jest.useFakeTimers();
+		const { api, log } = launch({ devices: [heater()] });
+		const characteristic = on(api);
+
+		await characteristic.setHandler(true);
+		await jest.advanceTimersByTimeAsync(1000);
+		expect(characteristic.updateValue).not.toHaveBeenCalled();
+
+		responses["http://h/set?v=false"] = new Error("EHOSTUNREACH");
+		await characteristic.setHandler(false);
+		await jest.advanceTimersByTimeAsync(1000);
+		expect(characteristic.updateValue).toHaveBeenCalledTimes(1);
+		expect(characteristic.updateValue).toHaveBeenLastCalledWith(true);
+		expect(log).toHaveBeenCalledWith("[Heater] SetState function failed: %s", "EHOSTUNREACH");
+	});
+
+	test("goes back to the value from before the first set when nothing was confirmed", async () => {
+		jest.useFakeTimers();
+		responses["http://h/set?v=true"] = { status: 500, body: "" };
+		const { api } = launch({ devices: [heater()] });
+		const characteristic = on(api);
+		characteristic.value = false;
+		await characteristic.setHandler(true);
+		characteristic.value = true;
+		await jest.advanceTimersByTimeAsync(1000);
+		expect(characteristic.updateValue).toHaveBeenLastCalledWith(false);
+	});
+
+	test("does not touch the value when a newer set is waiting", async () => {
+		jest.useFakeTimers();
+		let release;
+		fetchMock.mockImplementation(
+			(url) =>
+				new Promise((resolve, reject) => {
+					if (url.endsWith("false")) release = () => reject(new Error("down"));
+					else resolve({ status: 200, text: async () => "" });
+				})
+		);
+		const { api } = launch({ devices: [heater()] });
+		const characteristic = on(api);
+		await characteristic.setHandler(false);
+		await jest.advanceTimersByTimeAsync(1000);
+		// the request for "false" is on its way when the user turns it on again
+		await characteristic.setHandler(true);
+		release();
+		await jest.advanceTimersByTimeAsync(0);
+		expect(characteristic.updateValue).not.toHaveBeenCalled();
+		await jest.advanceTimersByTimeAsync(1000);
+		expect(characteristic.updateValue).not.toHaveBeenCalled();
+	});
+
+	test("a set that works needs no correction", async () => {
+		jest.useFakeTimers();
+		const { api } = launch({ devices: [heater()] });
+		await on(api).setHandler(true);
+		await jest.advanceTimersByTimeAsync(1000);
+		expect(on(api).updateValue).not.toHaveBeenCalled();
+	});
+});
+
+describe('a name that is a number ("name": 12)', () => {
+	test("keeps the accessory at the next start, also when the device does not load", () => {
+		const first = launch({ devices: [{ name: 12, service: "Switch" }] });
+		const [accessory] = registered(first.api);
+		expect(accessory.UUID).toBe("uuid:HttpAdvancedPlatform:12");
+
+		const second = launch({ devices: [{ name: 12, service: "Switch" }] }, { cached: [accessory] });
+		expect(second.api.unregisterPlatformAccessories).not.toHaveBeenCalled();
+
+		const broken = launch({ devices: [{ name: 12, service: "Nonsense" }] }, { cached: [accessory] });
+		expect(broken.api.unregisterPlatformAccessories).not.toHaveBeenCalled();
+	});
+});
+
+describe("an answer that is not a yes/no value", () => {
+	const motion = (extra = {}) => ({
+		name: "Hall",
+		service: "Switch",
+		characteristics: [{ characteristic: "On", get: { url: "http://h/state" } }],
+		...extra,
+	});
+	const on = (api) => serviceOf(registered(api)[0]).characteristics[0];
+
+	test.each([["unavailable"], [""], ["True"], ["on"], ["2"], [" 1"]])("fails a read for %p", async (answer) => {
+		responses["http://h/state"] = answer;
+		const { api, log } = launch({ devices: [motion()] });
+		await expect(on(api).getHandler()).rejects.toMatchObject({ status: -70402 });
+		expect(on(api).updateValue).not.toHaveBeenCalled();
+		expect(log).toHaveBeenCalledWith("[Hall] GetState function failed: %s", expect.stringContaining("yes/no"));
+	});
+
+	test.each([["1"], ["0"], ["true"], ["false"]])("accepts %p as it was", async (answer) => {
+		responses["http://h/state"] = answer;
+		const { api } = launch({ devices: [motion()] });
+		expect(await on(api).getHandler()).toBe(answer);
+	});
+
+	test("accepts true and false from a JSON answer", async () => {
+		responses["http://h/state"] = '{"motion":false}';
+		const device = motion();
+		device.characteristics[0].get.mappers = [{ type: "jpath", jpath: "$.motion" }];
+		const { api } = launch({ devices: [device] });
+		expect(await on(api).getHandler()).toBe(false);
+	});
+
+	test("a polled value fails the same way and recovers", async () => {
+		jest.useFakeTimers();
+		responses["http://h/state"] = "1";
+		const { api } = launch({ devices: [motion({ forceRefreshDelay: 5 })] });
+		await jest.advanceTimersByTimeAsync(0);
+		expect(await on(api).getHandler()).toBe("1");
+
+		responses["http://h/state"] = "unavailable";
+		await jest.advanceTimersByTimeAsync(5000);
+		await expect(on(api).getHandler()).rejects.toMatchObject({ status: -70402 });
+
+		responses["http://h/state"] = "0";
+		await jest.advanceTimersByTimeAsync(5000);
+		expect(await on(api).getHandler()).toBe("0");
 	});
 });
