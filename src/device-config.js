@@ -2,6 +2,7 @@ const { resolveBearerToken } = require("./http/auth.js");
 const { mergeHeaders, resolveHeaders } = require("./http/headers.js");
 const { createMapper } = require("./mappers/index.js");
 const { compileTemplate } = require("./expression.js");
+const { missingMainStates } = require("./main-states.js");
 
 const SETTING_KEYS = [
 	"manufacturer",
@@ -201,6 +202,33 @@ function createAdditionalServices(entries, device, state, context) {
 	return services;
 }
 
+// A sensor, lock, door or alarm whose current state is not set up shows its safe state ("no smoke", "closed")
+// for ever, so HomeKit gets an error for it instead. Said at the start, for every service of the device.
+function warnAboutMissingStates(device, characteristics, additionalServices, warn) {
+	if (!warn) return;
+	const services = [
+		{
+			service: device.service,
+			entries: characteristics,
+			where: `Device "${device.name}"`,
+			kind: `the service ${device.service}`,
+		},
+		...additionalServices.map((extra) => ({
+			service: extra.service,
+			entries: extra.characteristics,
+			where: `Device "${device.name}" service "${extra.id}"`,
+			kind: `the service ${extra.service}`,
+		})),
+	];
+	for (const { service, entries, where, kind } of services) {
+		for (const name of missingMainStates(service, entries)) {
+			warn(
+				`${where}: ${kind} has no "${name}" with a "get" or "set" action, so HomeKit shows "No Response" for it. Add it to "characteristics"; without it the sensor would always show its safe state`
+			);
+		}
+	}
+}
+
 /**
  * Validates a platform device and merges the platform `defaults` under its own settings.
  *
@@ -236,6 +264,7 @@ function normalizeDevice(device, defaults = {}, options = {}) {
 
 	const characteristics = createCharacteristics(device.characteristics, context, `Device "${device.name}"`);
 	const additionalServices = createAdditionalServices(device.additionalServices, device, state, context);
+	warnAboutMissingStates(device, characteristics, additionalServices, context.warn);
 
 	return {
 		id: deviceId(device),

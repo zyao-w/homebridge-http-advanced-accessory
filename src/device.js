@@ -5,6 +5,7 @@ const { INCONCLUSIVE } = require("./mappers/index.js");
 const { renderTemplate } = require("./template.js");
 const { findService } = require("./service-aliases.js");
 const { NO_STATUS } = require("./status.js");
+const { isMainState } = require("./main-states.js");
 
 const INTEGER_FORMATS = ["int", "uint16", "uint8", "uint32", "uint64"];
 
@@ -232,6 +233,15 @@ class DeviceController {
 		if (entry && entry.set && !entry.get) {
 			this.rememberKeys.add(slot.key);
 			this._restoreValue(slot, characteristic);
+		}
+
+		// The current state of a sensor, lock, door or alarm that nothing reads or sets (the configuration check warns
+		// about it): HomeKit gets an error, and not the safe state that it would start with
+		if (isMainState(bucket.serviceType, name) && !(entry && (entry.get || entry.set))) {
+			characteristic.onGet(async () => {
+				throw this._communicationError();
+			});
+			return;
 		}
 
 		characteristic.onGet(() => this._get(slot, entry, characteristic));
