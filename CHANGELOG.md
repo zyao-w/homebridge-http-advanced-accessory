@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.5.1 - 2026-12-31
+
+### Fixed
+
+- A device with a number as its `id` (`"id": 12`, without quotes) was removed from HomeKit at every second start. The check accepts the number and turns it into text, the platform used the name for the accessory it keeps and the text for the accessory it registers, so the registered accessory was taken for one that is no longer configured. All places now use one function for the identifier, which also covers the manager page (accessories that HomeKit has cached, and the live status).
+- An answer that is not a number no longer counts as a good read. A value for an integer or float characteristic that `parseInt` or `parseFloat` turned into `NaN` (for example `offline`, an empty answer or `[]` from a JSONPath that found nothing) was published as if it were a value, so a door, smoke or leak sensor could stay on "closed", "no smoke" or "no leak". It is now a failed read, like a failed request: HomeKit shows "No Response", the reason is logged (`The answer is not a number, so it was not used`), the Status Fault characteristic (`statusFault`) and the manager page show it, and a polled value recovers with the next good answer. `resultOnError` still replaces a failed request only, as before; add a `number` mapper (or a fallback action) to give a non-numeric answer a value of your own. The message does not contain the answer.
+- Web addresses are no longer written to the log with their login, path or query. A web address can carry a password or a key (`http://user:pass@host/api/KEY?token=...`). The debug log (`getDispatch function called for url`, `received response from action`) and the text of a network error, which can repeat the address (`Failed to parse URL from ...`, `Request cannot be constructed from a URL that includes credentials: ...`), now show only the scheme, the host and the port, for example `http://host:8080`. The error text is cleaned without debug mode too.
+
 ## 2.5.0 - 2026-12-01
 
 ### Added
