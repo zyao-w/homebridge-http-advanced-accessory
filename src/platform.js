@@ -1,5 +1,5 @@
 const DeviceController = require("./device.js");
-const { prepareDevice } = require("./prepare-device.js");
+const { prepareDevice, deviceId } = require("./prepare-device.js");
 const { PLUGIN_NAME, PLATFORM_NAME } = require("./constants.js");
 const { validatePlatform } = require("./validate.js");
 const { StatusReporter } = require("./status.js");
@@ -41,8 +41,7 @@ class HttpAdvancedPlatform {
 	}
 
 	_uuid(device) {
-		const id = typeof device.id === "string" && device.id ? device.id : device.name;
-		return this.api.hap.uuid.generate(`${PLATFORM_NAME}:${id}`);
+		return this.api.hap.uuid.generate(`${PLATFORM_NAME}:${deviceId(device)}`);
 	}
 
 	/** Builds the accessories of the configured devices and reconciles them with the cache. */

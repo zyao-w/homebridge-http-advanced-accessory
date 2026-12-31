@@ -229,9 +229,27 @@ class DeviceController {
 		bucket.fault.updateValue(failing ? StatusFault.GENERAL_FAULT : StatusFault.NO_FAULT);
 	}
 
+	/**
+	 * Converts a mapped value to the number format of the characteristic. A value that is not a number is a failed
+	 * read: it is thrown so that the callers handle it like a failed request, and HomeKit shows "No Response".
+	 * Without it NaN would be taken as a good answer, and a sensor would stay on its last state.
+	 */
+	_convert(characteristic, value) {
+		const { format } = characteristic.props;
+		const isInteger = INTEGER_FORMATS.includes(format);
+		if (!isInteger && format !== "float") {
+			return value;
+		}
+		const number = isInteger ? parseInt(value) : parseFloat(value);
+		if (Number.isNaN(number)) {
+			// The value is left out of the message, which goes to the log and the status file
+			throw new Error(`The answer is not a number, so it was not used`);
+		}
+		return number;
+	}
+
 	_publish(slot, characteristic, value) {
-		if (INTEGER_FORMATS.includes(characteristic.props.format)) value = parseInt(value);
-		if (characteristic.props.format === "float") value = parseFloat(value);
+		value = this._convert(characteristic, value);
 
 		slot.state[slot.name] = value;
 		this.pollFailures.delete(slot.key);
@@ -273,6 +291,8 @@ class DeviceController {
 
 		const publish = (value) => {
 			this.debugLog(key + " poller returned data: " + value);
+			// Fails before the outage is closed when the value is not a number
+			value = this._convert(characteristic, value);
 			const outage = this.outages.get(key);
 			if (outage) {
 				this.outages.delete(key);

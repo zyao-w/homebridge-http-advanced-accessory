@@ -222,7 +222,7 @@ function normalizeDevice(device, defaults = {}, options = {}) {
 	const additionalServices = createAdditionalServices(device.additionalServices, device, state, context);
 
 	return {
-		id: typeof device.id === "string" && device.id ? device.id : device.name,
+		id: deviceId(device),
 		name: device.name,
 		enabled: device.enabled !== false,
 		service: device.service,
@@ -257,4 +257,14 @@ function normalizeDevice(device, defaults = {}, options = {}) {
 	};
 }
 
-module.exports = { normalizeDevice };
+/**
+ * The identifier that names the accessory in HomeKit: the `id`, or the name when there is none. The validation turns
+ * a number or a boolean `id` into text ("id": 12 is "12"), so the same is done here for a device that is not checked
+ * yet, and a checked and an unchecked device of one entry give the same identifier.
+ */
+function deviceId(device) {
+	const id = typeof device.id === "number" || typeof device.id === "boolean" ? String(device.id) : device.id;
+	return typeof id === "string" && id ? id : device.name;
+}
+
+module.exports = { normalizeDevice, deviceId };
