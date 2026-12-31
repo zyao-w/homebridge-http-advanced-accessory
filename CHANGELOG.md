@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.5.3 - 2026-12-31
+
+### Fixed
+
+- A characteristic without a `get` action showed a made-up value after a restart. The accessory is rebuilt at every start, so the values were lost and HomeKit answered with its start value, "off", "unlocked" or 0. A heater with only a `set` action showed "off" while it heated, until the next command. The last value that was set is now saved in `accessory.context` (written to the accessory cache of Homebridge 2 seconds after a set, so a burst of sets is saved once, and when the device stops) and put back at the start, and `state` in templates sees it again. Only a value that the request set successfully is saved; with `setterDelay` that is after the request. Saved values of characteristics that are no longer set-only are dropped; a disabled device keeps its values.
+- Such a characteristic that is a state (on/off, a lock, an alarm: a yes/no value or a number with at most ten values) and has not been set since it was added now answers with an error, so the Home app shows "No Response" until the first set. Before, it showed the start value. A delayed set (`setterDelay`) that fails while nothing is known about the state does the same, and does not put back the start value. A continuous value, such as a brightness, keeps the start value of HomeKit. **A new switch that only has a `set` action shows "No Response" until it has been set once.** Add a `get` action if the device can tell its state.
+- A number outside the allowed range counted as a good answer. HAP-NodeJS moves such a number to the nearest end of the range, so a contact sensor that sends `-1` for "unknown" showed "closed". It is now a failed read, like a text that is not a number ("No Response"). The range is `minValue` and `maxValue` of the characteristic, or else the range of its number format. **A sensor that reports more than a characteristic allows, for example a temperature above 100, used to be shown at the maximum and now fails; widen the range with `props` (`minValue`, `maxValue`).**
+- A `minValue` higher than the `maxValue` stopped the build of the services halfway, after the old services of the cached accessory had been removed, so its other services were gone. It is now reported when the configuration is checked, and a build that fails for any other reason puts the services back that it removed.
+- A device with an `id` and an empty `name` lost its accessory, which was taken for one that is no longer configured, although the accessory is named by the `id`. The accessory is kept, and the manager page lists it as configured.
+
 ## 2.5.2 - 2026-12-31
 
 ### Fixed
