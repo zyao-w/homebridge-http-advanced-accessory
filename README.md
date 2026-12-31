@@ -1192,3 +1192,4 @@ Main changes in this fork, as required by section 4 of the license. [CHANGELOG.m
 - 2.1.0 to 2.3.1: device information, the `scale` and `number` mappers, additional services, custom headers and Status Fault.
 - 2.4.0: a manager page and a setup wizard for the Homebridge UI, next to the standard form.
 - 2.5.0: disabling a device (`enabled`), the live state of the devices on the manager page, and importing devices from JSON.
+- 2.5.1: a number as `id` keeps its accessory, an answer that is not a number is a failed read, and the log shows no login, path or query of an address.

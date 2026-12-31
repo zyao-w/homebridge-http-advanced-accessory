@@ -1,6 +1,7 @@
 const { STATUS_CODES } = require("node:http");
 const { buildAuthorization } = require("./auth.js");
 const Limiter = require("./limiter.js");
+const { redactText } = require("../redact.js");
 
 function sleep(ms) {
 	return new Promise((resolve) => setTimeout(resolve, ms));
@@ -171,7 +172,7 @@ class HttpClient {
 			const response = await this.fetch(request.url, init);
 			return { status: response.status, body: await response.text() };
 		} catch (error) {
-			throw describeError(error, this.timeout);
+			throw describeError(error, this.timeout, request.url);
 		}
 	}
 }
@@ -187,13 +188,14 @@ function httpError(status) {
 	return error;
 }
 
-// Error messages must not contain the URL, which may carry credentials in its query string
-function describeError(error, timeout) {
+// Error messages must not contain the URL, which may carry credentials in its query string. Some network errors repeat
+// the address in their text ("Failed to parse URL from ..."), so it is hidden there too.
+function describeError(error, timeout, url) {
 	if (error && error.name === "TimeoutError") {
 		return new Error("Request timed out after " + timeout + "ms");
 	}
 	const detail = (error && error.cause && error.cause.message) || (error && error.message) || String(error);
-	const described = new Error(detail);
+	const described = new Error(redactText(detail, url));
 	described.cause = error;
 	return described;
 }

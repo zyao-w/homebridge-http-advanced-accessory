@@ -4,7 +4,7 @@ const HttpClient = require("./http/client.js");
 const ActionRunner = require("./runner.js");
 const { INCONCLUSIVE } = require("./mappers/index.js");
 const { migrateConfig } = require("./migrate.js");
-const { prepareDevice } = require("./prepare-device.js");
+const { prepareDevice, deviceId } = require("./prepare-device.js");
 const { suggestPaths } = require("./suggest.js");
 const { renderTemplate } = require("./template.js");
 const { validatePlatform } = require("./validate.js");
@@ -38,8 +38,6 @@ function platformBlock(config) {
 	const blocks = Array.isArray(config) ? config : config ? [config] : [];
 	return blocks.find((block) => block && block.platform === PLATFORM_NAME) || null;
 }
-
-const deviceId = (device) => (typeof device.id === "string" && device.id ? device.id : device.name);
 
 /** The same identifier that HAP-NodeJS `uuid.generate` makes, which names the accessory in the Homebridge cache. */
 function hapUuid(data) {

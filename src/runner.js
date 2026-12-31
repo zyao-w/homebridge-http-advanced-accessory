@@ -1,4 +1,5 @@
 const { INCONCLUSIVE } = require("./mappers/index.js");
+const { redactUrl } = require("./redact.js");
 
 /**
  * Runs the actions of one device: requests, mapper chains, fallbacks and error results.
@@ -81,7 +82,7 @@ class ActionRunner {
 
 	/** Reads an action and resolves to the value. Rejects when the request or the mapping fails. */
 	async readValue(action, { fresh = false } = {}) {
-		this.debugLog("getDispatch function called for url: %s", action.url);
+		this.debugLog("getDispatch function called for url: %s", redactUrl(action.url));
 
 		let response;
 		try {
@@ -103,7 +104,7 @@ class ActionRunner {
 
 	/** Maps a response body to the value, following inconclusive fallbacks. */
 	async mapResponse(action, body) {
-		this.debugLog("received response from action: %s", action.url);
+		this.debugLog("received response from action: %s", redactUrl(action.url));
 
 		const value = this.applyMappers(action.mappers, body);
 		if (value == INCONCLUSIVE) {
