@@ -437,7 +437,8 @@ function compileTemplate(template, { unsafe = false } = {}) {
 				}
 			} catch (error) {
 				if (error instanceof ExpressionError) {
-					throw new Error(`Invalid template "${template}": ${error.message}`);
+					// The template is not repeated: an address can carry a key or a token, and the message reaches the log
+					throw new Error(`Invalid template: ${error.message}`);
 				}
 				throw error;
 			}
